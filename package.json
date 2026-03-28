@@ -1,0 +1,16 @@
+{
+  "name": "airbridge",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace @airbridge/web run dev",
+    "dev:signaling": "npm --workspace @airbridge/signaling run dev",
+    "build:web": "npm --workspace @airbridge/web run build",
+    "build:signaling": "npm --workspace @airbridge/signaling run build",
+    "lint:web": "npm --workspace @airbridge/web run lint",
+    "typecheck": "npm --workspace @airbridge/web run typecheck && npm --workspace @airbridge/signaling run typecheck"
+  }
+}

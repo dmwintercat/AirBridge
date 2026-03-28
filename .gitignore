@@ -1,0 +1,15 @@
+.next
+node_modules
+dist
+.wrangler
+.DS_Store
+coverage
+.vercel
+
+.env
+.env.local
+.env.*.local
+Thumbs.db
+*.log
+.vscode/
+.idea/
