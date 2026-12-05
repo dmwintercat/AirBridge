@@ -1,0 +1,292 @@
+# AirBridge Roadmap 與品質評估
+
+> 依據 2026-12-06 的 `six-digit-room-code` 分支整理。本文件只做分析與規劃，**沒有修改任何功能**。
+>
+> 每個問題都標示了證據來源：
+>
+> - **實測**：本次實際執行重現（同機兩分頁的內建瀏覽器 + 本機 `wrangler dev` + Node WebSocket 腳本）。
+> - **程式碼**：從程式碼路徑推導，尚未實際重現。
+
+## 原則
+
+AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能前先問：它會不會讓使用流程變複雜、讓伺服器開始保存資料，或大幅增加維護成本？優先順序是**可靠 > 安全 > 易用 > 新功能**。
+
+---
+
+## 一、品質評估
+
+### 1.1 已確認的 Bug
+
+| # | 問題 | 證據 | 影響 |
+| --- | --- | --- | --- |
+| B1 | 加入者離開後，新裝置重新加入同一房間時配對失敗。`peer:left` 沒有重置建立者的 `RTCPeerConnection`，`handlePeerJoined()` 沿用舊連線與舊 DataChannel 重新 offer | 實測：建立者停在「WebRTC 建立中」並出現「DataChannel 發生錯誤」 | 加入者重新整理頁面後就無法再連上，只能整個重建房間 |
+| B2 | ICE 連上（`iceConnectionState = connected`）時就把狀態設為 `webrtc-connected` 並開放傳送，但 DataChannel 可能還沒開啟，或根本開不起來 | 實測：B1 情境中加入者顯示「P2P 已連線」、傳送框可用，實際上無法傳輸 | 使用者以為可以傳，按下後只得到錯誤 |
+| B3 | 建立者離開後，加入者留在 Durable Object 的 `sessions` 中，畫面卡在「等待另一台裝置」，直到房間逾時（最長 15 分鐘）。若此時剛好有人用同一房號建立房間，會與殘留的加入者共處一房，之後所有加入者都會收到 `room-full` | 實測（Node 腳本） | 加入者沒有明確的失敗提示；房號碰撞時會產生錯亂的房間 |
+| B4 | SSR hydration mismatch：`useState(() => createPeerId())` 在伺服器與瀏覽器各產生一次隨機 ID，「裝置代號」與「Peer ID」文字不一致 | 實測：每次載入 console 都有 `Hydration failed` 錯誤 | React 會丟掉伺服器 HTML 重新渲染；開發時 console 有錯誤，也可能掩蓋其他問題 |
+| B5 | `npm run lint:web` 無法執行：沒有 ESLint 設定與相依，`next lint` 會跳出互動精靈 | 實測 | 沒有任何靜態檢查 |
+| B6 | 接收端產生的 Object URL 從未 `URL.revokeObjectURL()` | 程式碼 | 長時間使用、收多個檔案時記憶體只增不減（10MB 上限下影響有限） |
+| B7 | 傳送端在最後一塊放進緩衝區時就標示 `completed`，沒有接收端確認 | 程式碼 | 連線在緩衝區清空前中斷時，傳送端顯示成功、接收端實際失敗 |
+| B8 | `SignalingClient` 以 `void onMessage()` 呼叫非同步處理；`handleOffer` / `handleAnswer` / `addIceCandidate` 的例外沒有被捕捉 | 程式碼 | SDP 或 candidate 處理失敗時沒有錯誤提示，畫面停在「WebRTC 建立中」 |
+| B9 | 加入者離開時，建立者畫面最後顯示「連線失敗 / DataChannel 已關閉」，而不是「對方已離開」 | 實測 | 訊息誤導（DataChannel `close` 事件蓋掉 `peer:left` 的狀態） |
+
+### 1.2 潛在風險
+
+**WebRTC 連線與競態條件**
+
+- **訊息處理沒有排隊**：signaling 訊息以 `void onMessage()` 並行處理，offer / answer 與後續 ICE candidate 的順序目前依賴瀏覽器 `RTCPeerConnection` 內部的 operations chain。主流瀏覽器都有實作，但沒有自己的佇列作保險。（程式碼）
+- **ICE candidate 可能被丟棄**：`connection` 為 `null` 時 candidate 直接丟棄，沒有暫存。正常流程中 offer 一定先到，問題不大；但在重置連線的時間點附近可能遺失。（程式碼）
+- **`disconnected` 被當成失敗**：`iceConnectionState` 的 `disconnected` 常常是暫時的（例如切換 Wi-Fi），目前會立刻把所有傳輸標示失敗，之後即使恢復也不會重試。（程式碼）
+- **沒有 ICE restart 或重連**。（程式碼）
+- **Glare**：只有建立者送 offer，已避免。
+
+**檔案傳輸**
+
+- **記憶體**：接收端把整個檔案的 chunk 存在陣列再組成 Blob，過程中短暫存在兩份；傳送端逐塊讀檔沒問題。10MB 上限下可接受，但無法擴展到大檔案。（程式碼）
+- **接收端沒有任何限制**：不檢查 `file-meta.size` 是否超過 10MB，也不比對實際收到的位元組數。已被允許的對方可以送任意大的資料耗盡記憶體。（程式碼）
+- **JSON 解析沒有 try/catch**：DataChannel 收到格式錯誤的字串時會變成未處理的 Promise rejection。（程式碼）
+- **訊息大小相容性**：每則二進位訊息 65,572 bytes，略大於 64 KiB。部分瀏覽器或舊版本的 SCTP `maxMessageSize` 可能是 65,536，跨瀏覽器（尤其 Safari）未驗證。（程式碼）
+- **`transfer-error` 從未被送出**：傳送端失敗時，接收端的項目會一直停在 `receiving`，直到 DataChannel 關閉。（程式碼）
+
+**網路相容性**
+
+- 沒有 TURN：對稱 NAT、多數企業網路、部分行動網路下可能無法建立 P2P。這是目前最大的「實際能不能用」風險。
+- 只在同一台電腦上驗證過，跨裝置、跨網路都沒有測試。
+
+**6 位數字房號的安全性**
+
+| 風險 | 分析 | 現有緩解 |
+| --- | --- | --- |
+| 碰撞 | 10⁶ 種組合。同時有 N 個房間在等待時，新房號撞到的機率約 N / 10⁶ | Server 回 `room-exists`，前端自動換碼，最多重試 5 次（✅ server 端實測） |
+| 過期 | 房號在等待中 5 分鐘、配對後閒置 15 分鐘後失效；DO 狀態只在記憶體 | 失敗的加入嘗試不延長房間壽命 |
+| 暴力猜測 | Worker 沒有 rate limit，攻擊者可大量嘗試。`room-not-found` 與其他回應不同，可以用來**探測哪些房號正在使用** | 猜中也只能送出加入請求，需要建立者按允許；拒絕 3 次房間關閉 |
+| 騷擾 / 佔位 | 同時只允許一個待確認請求。逾時（60 秒）**不計入**拒絕次數，攻擊者可以反覆送出請求並放著不動，讓真正的加入者一直收到 `room-busy` | 無 |
+| 社交工程 | 使用者可能不核對裝置代號就按允許 | 畫面有提示文字 |
+
+**Signaling Server 安全性**
+
+- 沒有 Origin 檢查：任何網站都能使用你的 Worker 當 signaling。
+- 沒有依 IP 的 rate limit、連線數限制。
+- `signal:*` 的 `payload` 內容沒有驗證（只有 64K 字元的整體上限）。
+- 使用一般 WebSocket API（`accept()`），非 Hibernation API：連線期間 DO 持續佔用，被大量開連線時成本較高。
+- 已做到：寄件者以連線判斷、未確認者不能轉送、只有建立者能決定、訊息大小上限、註冊逾時。
+
+**使用者隱私**
+
+- 檔案內容不經伺服器，DataChannel 由 DTLS 加密。
+- IP 位址會暴露給：對方裝置（ICE candidate）、Google STUN、Cloudflare。瀏覽器通常會以 mDNS 隱藏區網 IP。
+- 裝置代號來自 peerId，不是 DTLS 憑證指紋，**無法防止 signaling 伺服器本身做中間人攻擊**。對自架 signaling 的情境可接受，但不能宣稱為端對端驗證。
+- 伺服器沒有寫任何 log，但 Cloudflare 平台本身的請求紀錄不在本專案控制範圍。
+
+**程式碼品質與可維護性**
+
+- 優點：模組分工清楚（UI / signaling client / peer / protocol / shared），型別嚴格（`strict: true`），共用型別讓前後端訊息格式一致，大量中文註解利於學習。
+- `airbridge-client.tsx` 約 710 行，UI 與連線狀態機混在同一個元件。
+- `@airbridge/shared` 沒有在 `apps/web`、`apps/signaling` 的 `package.json` 宣告為相依，依賴 workspace hoisting。
+- `apps/web/tsconfig.json` 沒有 extend `tsconfig.base.json`，兩邊設定可能漂移。
+- 部分檔案開頭有 UTF-8 BOM，風格不一致（不影響建置）。
+- 沒有測試、沒有 CI、lint 無法執行。
+
+**UI/UX 與裝置相容性**
+
+- 流程清楚：步驟說明、「下一步」提示、傳送前的停用狀態都有。
+- 缺少「離開房間」按鈕、QR Code、傳輸取消。
+- 非 HTTPS 下「複製分享連結」靜默失敗。
+- 只有繁體中文介面。
+- 手機排版、iOS Safari 下載行為、拖放在觸控裝置上的行為都未驗證。
+
+**正式部署可行性**
+
+- Signaling：設定齊全，`--dry-run` 打包成功，可以部署；但缺 Origin 檢查與 rate limit。
+- 前端：沒有部署設定，需要決定平台。
+- 整體：P0 bug 修完前不適合公開。
+
+---
+
+## 二、後續開發計劃
+
+難度：低（< 半天）、中（1–3 天）、高（> 3 天）。
+
+### P0：必須修復的 Bug、安全與可靠性問題
+
+#### P0-1 重新配對時重建 RTCPeerConnection
+
+- **目前狀態**：B1，實測確認。
+- **修改原因**：加入者重新整理或網路斷線後無法重新加入，是最常見的實際使用情境。
+- **預期收益**：同一房間可以重複配對，不用重建房間。
+- **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（`peer:left` 處理）、`apps/web/lib/webrtc/airbridge-peer.ts`（`handlePeerJoined` 前先 `resetPeerState()`）。
+- **實現難度**：低。
+- **技術風險**：低。要注意舊連線事件晚到時不要覆蓋新狀態（可比照 `SignalingClient.isCurrent()` 的做法）。
+
+#### P0-2 只在 DataChannel open 時視為已連線
+
+- **目前狀態**：B2，實測確認。
+- **修改原因**：ICE 連上不代表可以傳資料。
+- **預期收益**：「P2P 已連線」與「可以傳送」一致。
+- **主要模組**：`apps/web/lib/webrtc/airbridge-peer.ts`（`iceconnectionstatechange` 處理）。
+- **實現難度**：低。
+- **技術風險**：低。
+
+#### P0-3 建立者離開時關閉房間
+
+- **目前狀態**：B3，實測確認。
+- **修改原因**：沒有建立者的房間無法再核准任何人，殘留的加入者只會卡住，還可能與新房間混在一起。
+- **預期收益**：加入者立即看到「建立房間的裝置已離開」（`room-closed`，前端文案已存在）。
+- **主要模組**：`apps/signaling/src/index.ts`（`handleClose` 在建立者離開時呼叫 `closeRoom("room-closed")`）。
+- **實現難度**：低。
+- **技術風險**：低。若已經 P2P 連線，前端要決定是否忽略此錯誤（目前 `room-closed` 會讓前端離開房間並中斷 P2P，需要比照 `room-expired` 的處理）。
+
+#### P0-4 修正 hydration mismatch
+
+- **目前狀態**：B4，實測確認。
+- **修改原因**：每次載入都有 console 錯誤，會掩蓋真正的問題。
+- **預期收益**：乾淨的 console，避免不必要的重新渲染。
+- **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（peerId 改在 `useEffect` 產生，或讓元件只在瀏覽器渲染）。
+- **實現難度**：低。
+- **技術風險**：低。peerId 在 effect 之前會是空字串，需確認 `SignalingClient` / `AirBridgePeer` 的建立時機。
+
+#### P0-5 非同步 signaling 處理的錯誤處理
+
+- **目前狀態**：B8，程式碼確認。
+- **修改原因**：SDP / ICE 失敗時使用者看不到任何訊息。
+- **預期收益**：失敗時顯示錯誤並進入 `webrtc-failed`，使用者知道要重試。
+- **主要模組**：`apps/web/lib/signaling-client.ts`、`apps/web/app/ui/airbridge-client.tsx`。可順便加入「remote description 設好前先暫存 ICE candidate」的佇列。
+- **實現難度**：低。
+- **技術風險**：低。
+
+#### P0-6 接收端輸入驗證
+
+- **目前狀態**：程式碼確認的風險。
+- **修改原因**：接收端完全信任對方送來的 `size` 與資料量，JSON 解析也沒有保護。
+- **預期收益**：避免記憶體被耗盡與未處理的例外。
+- **主要模組**：`apps/web/lib/webrtc/data-channel-protocol.ts`（檢查 `size ≤ MAX_FILE_SIZE_BYTES`、`receivedBytes ≤ size`、完成時 `receivedBytes === size`、JSON `try/catch`）。
+- **實現難度**：低。
+- **技術風險**：低。
+
+#### P0-7 釋放 Object URL
+
+- **目前狀態**：B6，程式碼確認。
+- **修改原因**：記憶體洩漏。
+- **預期收益**：長時間使用不會累積記憶體。
+- **主要模組**：`data-channel-protocol.ts`、`airbridge-client.tsx`（離開房間或卸載時 revoke）。
+- **實現難度**：低。
+- **技術風險**：低。要注意使用者還沒下載就 revoke 的時機。
+
+### P1：正式公開前應完成
+
+#### P1-1 Signaling 防護：Origin 檢查與 rate limit
+
+- **目前狀態**：未實現。
+- **修改原因**：防止他人盜用 Worker、降低暴力猜測與房號探測。
+- **預期收益**：可控的成本與基本的濫用防護。
+- **主要模組**：`apps/signaling/src/index.ts`（Worker `fetch` 檢查 `Origin` 白名單；使用 Cloudflare Rate Limiting binding 或 DO 計數）、`wrangler.toml`。
+- **實現難度**：中。
+- **技術風險**：中。白名單要能設定（例如 `vars`），本地開發要放行 localhost。
+
+#### P1-2 限制加入請求的騷擾與佔位
+
+- **目前狀態**：未實現。
+- **修改原因**：逾時不計入拒絕次數，攻擊者可讓房間一直 `room-busy`。
+- **預期收益**：真正的加入者不會被擋住。
+- **主要模組**：`apps/signaling/src/index.ts`（逾時也計入、或縮短逾時、或限制每個房間的總請求次數）、`packages/shared`（常數）。
+- **實現難度**：低。
+- **技術風險**：低。要在安全與「建立者剛好沒看螢幕」的體驗之間取捨。
+
+#### P1-3 傳輸完成確認（ACK）
+
+- **目前狀態**：B7，未實現。
+- **修改原因**：傳送端的「completed」目前不可信。
+- **預期收益**：兩端狀態一致；傳送端失敗時送出 `transfer-error` 讓接收端知道。
+- **主要模組**：`packages/shared`（新增 `file-ack` 訊息型別）、`data-channel-protocol.ts`。
+- **實現難度**：低～中。
+- **技術風險**：低。
+
+#### P1-4 TURN 支援（可選設定）
+
+- **目前狀態**：未實現。
+- **修改原因**：沒有 TURN 時跨網路成功率無法保證，是「實際能不能用」的最大變數。
+- **預期收益**：在嚴格 NAT 下也能連線。
+- **主要模組**：`packages/shared`（`STUN_SERVERS` 改為可設定）、`apps/web/lib/config.ts`、可能需要 signaling 端發放短期 TURN 憑證。
+- **實現難度**：中。
+- **技術風險**：中。TURN 會中轉加密後的流量並產生費用，與「接近免費」的目標衝突。建議做成**選用設定**，預設關閉，並在文件說明。
+
+#### P1-5 自動化測試與 CI
+
+- **目前狀態**：沒有任何測試。
+- **修改原因**：連線流程容易因小改動而壞掉，目前只能手動測。
+- **預期收益**：P0 修正不會再退化。
+- **主要模組**：
+  - `packages/shared`：房號產生 / 驗證等純函式的單元測試（例如 Vitest）。
+  - `apps/signaling`：DO 流程測試（例如 `@cloudflare/vitest-pool-workers`），可參考本次的 Node WebSocket 腳本情境。
+  - `apps/web`：Playwright 開兩個 browser context 做 E2E。
+  - GitHub Actions 跑 typecheck、build、測試。
+- **實現難度**：中。
+- **技術風險**：低。E2E 在 CI 中跑 WebRTC 可能需要額外的瀏覽器參數。
+
+#### P1-6 修復 lint
+
+- **目前狀態**：B5。
+- **修改原因**：沒有靜態檢查。
+- **預期收益**：抓到 React hooks 相依、未使用變數等問題。
+- **主要模組**：`apps/web/package.json`、新增 ESLint flat config（`next lint` 已 deprecated，改用 ESLint CLI）。
+- **實現難度**：低。
+- **技術風險**：低。
+
+#### P1-7 前端部署設定
+
+- **目前狀態**：未定義。
+- **修改原因**：沒有部署方式就無法公開。
+- **預期收益**：可重現的部署流程。
+- **主要模組**：`apps/web/next.config.ts`（評估 `output: "export"` 純靜態部署，與 signaling 一起放 Cloudflare）、`docs/DEVELOPMENT.md`。
+- **實現難度**：低～中。
+- **技術風險**：低。純靜態輸出時 `?room=` 參數已在瀏覽器端讀取，應可相容，需驗證。
+
+#### P1-8 跨瀏覽器、跨裝置驗證
+
+- **目前狀態**：只驗證過同機 Chromium。
+- **修改原因**：手機 ↔ 電腦是主要使用場景。
+- **預期收益**：確認 iOS Safari、Android Chrome、Firefox 的連線、下載、`maxMessageSize` 行為。必要時把 chunk 調整為 `64 KiB - 36 bytes` 或依 `sctp.maxMessageSize` 決定。
+- **主要模組**：主要是測試；可能改 `packages/shared`（`FILE_CHUNK_SIZE`）。
+- **實現難度**：中（需要實機）。
+- **技術風險**：中。可能發現需要調整協定。
+
+#### P1-9 `disconnected` 寬限期
+
+- **目前狀態**：`disconnected` 立即視為失敗。
+- **修改原因**：短暫網路抖動就會讓傳輸失敗。
+- **預期收益**：短暫中斷可自動恢復。
+- **主要模組**：`airbridge-peer.ts`。
+- **實現難度**：低。
+- **技術風險**：低。
+
+### P2：改善體驗與擴展場景
+
+| 項目 | 目前狀態 | 原因與收益 | 主要模組 | 難度 | 風險 |
+| --- | --- | --- | --- | --- | --- |
+| P2-1「離開房間」按鈕 | 未實現 | 使用者可明確結束，不用重新整理 | `airbridge-client.tsx` | 低 | 低 |
+| P2-2 QR Code 分享 | 未實現 | 手機掃碼加入，最符合「電腦 → 手機」場景 | `airbridge-client.tsx`（需小型 QR 函式庫或自行產生） | 低 | 低（新增相依要選輕量的） |
+| P2-3 剪貼簿失敗處理 | 非 HTTPS 下靜默失敗 | 顯示錯誤或改為選取文字讓使用者手動複製 | `airbridge-client.tsx` | 低 | 低 |
+| P2-4 取消傳輸、清除列表 | 未實現 | 傳錯檔案時可以停止 | `data-channel-protocol.ts`、`packages/shared` | 中 | 低 |
+| P2-5 英文介面 / i18n | 只有繁中 | README 已是英文，擴大使用者 | `apps/web`（文案集中在 `config.ts` 與元件中） | 中 | 低 |
+| P2-6 拆分 `airbridge-client.tsx` | 約 710 行 | 把連線狀態機抽成 hook，UI 拆成小元件，方便測試 | `apps/web/app/ui/` | 中 | 低（需配合測試避免退化） |
+| P2-7 宣告 workspace 相依、統一 tsconfig | 未宣告 | 避免依賴 hoisting 的隱性行為 | `apps/*/package.json`、`apps/web/tsconfig.json` | 低 | 低 |
+| P2-8 依 DTLS fingerprint 產生驗證碼 | 未實現 | 讓「裝置代號」真正能防中間人 | `airbridge-peer.ts`、`airbridge-client.tsx` | 中 | 中（不同瀏覽器取得 fingerprint 的方式需驗證） |
+
+### P3：長期方向與實驗性功能
+
+| 項目 | 說明 | 難度 | 風險 / 備註 |
+| --- | --- | --- | --- |
+| P3-1 大檔案串流寫入磁碟 | 用 File System Access API 或 Service Worker 串流，突破 10MB 與記憶體限制 | 高 | 瀏覽器支援度不一（Safari 有限）；會顯著增加複雜度 |
+| P3-2 斷點續傳 | 搭配 P3-1，以 chunk 序號續傳 | 高 | 需要穩定的連線恢復機制 |
+| P3-3 Durable Object Hibernation API | 降低閒置連線成本 | 中 | 需改寫 WebSocket 事件處理與狀態保存 |
+| P3-4 PWA / Web Share Target | 從手機分享選單直接傳到 AirBridge | 中 | 需要 HTTPS 與 manifest |
+| P3-5 多人房間 | 一對多傳送 | 高 | **不建議**：會讓配對、確認、mesh 連線都變複雜，違背輕量定位 |
+
+---
+
+## 三、建議的前五項
+
+1. **P0-1 + P0-2 + P0-3**：一起修，讓「斷線 → 重新加入」流程可靠。這是目前最影響實際使用的問題。
+2. **P0-4、P0-5、P0-6、P0-7**：都是低難度的小修正，可以一次處理。
+3. **P1-5 自動化測試**：先為 signaling 流程與 shared 函式補測試，再做後續修改。
+4. **P1-8 跨裝置驗證**：手機 ↔ 電腦是核心場景，必須實測。
+5. **P1-1 + P1-2 Signaling 防護**：公開部署前必須完成。

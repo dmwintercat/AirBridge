@@ -1,0 +1,71 @@
+# AGENTS.md — AirBridge 開發指引
+
+給 AI coding agent 的專案規則。開始修改前請先讀完本文件，細節見 `docs/`。
+
+## 專案一句話
+
+瀏覽器對瀏覽器的小檔案傳輸 MVP：Next.js 前端 + Cloudflare Worker / Durable Object signaling + WebRTC DataChannel。檔案只走 P2P，伺服器只轉送 signaling。
+
+## 必讀文件
+
+| 要做的事 | 先讀 |
+| --- | --- |
+| 任何修改 | 本文件、`docs/ROADMAP.md`（已知 bug 與優先序） |
+| 改連線、協定、signaling | `docs/ARCHITECTURE.md` |
+| 跑指令、部署 | `docs/DEVELOPMENT.md` |
+
+## 目錄與職責
+
+- `packages/shared/src/index.ts`：**所有**跨端常數、訊息型別、房號函式。前後端訊息格式只在這裡定義。
+- `apps/signaling/src/index.ts`：Worker 入口 + `RoomDurableObject`。
+- `apps/web/app/ui/airbridge-client.tsx`：UI 與連線狀態。
+- `apps/web/lib/signaling-client.ts`：WebSocket 包裝。
+- `apps/web/lib/webrtc/airbridge-peer.ts`：`RTCPeerConnection` 生命週期。
+- `apps/web/lib/webrtc/data-channel-protocol.ts`：文字 / 檔案分塊協定。
+- `apps/web/lib/config.ts`：signaling URL、狀態與錯誤代碼的中文文案。
+
+## 指令（皆已對照 package.json）
+
+```bash
+npm install
+npm run dev:signaling      # wrangler dev，127.0.0.1:8787
+npm run dev:web            # next dev，localhost:3000
+npm run typecheck          # web + signaling 的 tsc --noEmit
+npm run build:web          # next build
+npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
+```
+
+- `npm run lint:web` 目前**無法使用**（沒有 ESLint 設定，會跳出互動精靈），不要在自動化流程中執行。
+- 專案**沒有自動化測試**。修改後至少跑 `typecheck`、`build:web`、`build:signaling`，連線相關修改要照 `docs/DEVELOPMENT.md` 的手動驗證清單測試。
+
+## 必須遵守的規則
+
+1. **保持輕量。** 不要為了小功能引入大型相依（UI 框架、狀態管理、WebRTC 包裝函式庫）。新增相依前先說明理由。
+2. **伺服器不碰檔案內容。** 不要讓 signaling 保存、記錄或中轉任何使用者內容；不要加入 log 使用者 IP 或房號的程式。
+3. **Signaling 不信任客戶端欄位。** 寄件者身分一律用 `getPeerIdBySocket(socket)` 判斷；新的訊息型別也要檢查「這條連線是否有權限」。
+4. **訊息型別改在 shared。** 新增或修改 signaling / DataChannel 訊息時，先改 `packages/shared`，再同時更新兩端；錯誤用 `RoomErrorCode`，中文文案加到 `lib/config.ts` 的 `ROOM_ERROR_COPY`。
+5. **房號長度用 `ROOM_CODE_LENGTH`**，不要寫死 `6`；房號驗證用 `isValidRoomCode()` / `normalizeRoomCode()`。
+6. **只有建立者送 offer。** 不要改成雙方都能發起，除非同時處理 glare。
+7. **保留中文教學註解。** 程式碼中的中文註解是給學習者看的，修改時同步更新，不要刪除；新程式碼的註解也用繁體中文。
+8. **文件語言。** `README.md` 用英文；`AGENTS.md` 與 `docs/` 用繁體中文，技術名詞保留英文。
+9. **不要 commit**：`apps/web/.env.local`、`*.tsbuildinfo`、`.next/`、`.wrangler/`、`node_modules/`。
+10. **Git**：不要自動 push、不要合併到 `main`、不要改寫既有 commit。功能修改與文件修改分開 commit。
+11. **不要捏造。** 文件中的功能、測試結果與歷史必須對得上程式碼與 Git 紀錄；沒驗證的事寫明「未驗證」。
+
+## 已知陷阱
+
+- `@airbridge/shared` 以 TS 原始碼共用，前端靠 `next.config.ts` 的 `transpilePackages`，兩個 app 的 `package.json` 都沒有宣告這個相依。移動或改名 shared 套件時要一起處理。
+- `apps/web/tsconfig.json` 沒有 extend `tsconfig.base.json`；signaling 有。
+- `peerId` 在 `useState` 初始化時產生，會造成 SSR hydration mismatch（ROADMAP P0-4）。
+- 加入者離開後重新配對會失敗、ICE 連上就被當成已連線、建立者離開後加入者卡住（ROADMAP P0-1～P0-3）。改連線流程時優先處理這些。
+- `SignalingClient` 對每則訊息 `void onMessage()`，處理函式之間沒有排隊；不要假設上一則訊息的 async 處理已經完成。
+- 部分檔案有 UTF-8 BOM，維持原樣即可。
+- 修改 `NEXT_PUBLIC_SIGNALING_URL` 後要重新 build，它在建置時寫入 bundle。
+
+## 完成一項修改前的檢查
+
+- [ ] `npm run typecheck` 通過
+- [ ] `npm run build:web` 與 `npm run build:signaling` 通過
+- [ ] 連線 / 傳輸相關：完成手動驗證清單
+- [ ] 修改了行為或協定：同步更新 `docs/ARCHITECTURE.md`、`docs/PROJECT_OVERVIEW.md` 的狀態表、`docs/ROADMAP.md`
+- [ ] 在 `docs/CHANGELOG.md` 的「未發布」區塊記錄

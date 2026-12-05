@@ -1,0 +1,49 @@
+# Changelog
+
+本文件依據 Git 提交紀錄整理。專案尚未發布任何版本或 tag，`package.json` 版本一直是 `0.1.0`。日期為 commit 時間（+0900）。
+
+## [未發布] — `six-digit-room-code` 分支
+
+### 2026-12-06 — 文件整理（`docs` commit）
+
+- 改寫 `README.md` 為英文的專案介紹。
+- 新增 `AGENTS.md`（AI coding agent 開發指引）。
+- 新增 `docs/PROJECT_OVERVIEW.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/ROADMAP.md`、`docs/CHANGELOG.md`。
+- 原 README 中的中文傳輸協定與部署說明移到 `docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`。
+
+### 2026-12-06 — `3c8f112` Ignore TypeScript build info files
+
+- `.gitignore` 新增 `*.tsbuildinfo`。
+- 同時清掉了工作目錄中幾個未追蹤的檔案（已合併的 patch 檔、個人用的 TypeScript 讀碼筆記、`tsconfig.tsbuildinfo`）；這些檔案從未進入版本控制，所以不出現在 diff 中。
+
+### 2026-12-06 — `4dacd94` Restore UI redesign and teaching comments on top of room approval flow
+
+- 首頁改版：快速開始步驟、「建立新房間 / 加入現有房間」兩張操作卡、房號大字顯示、角色與裝置代號摘要卡、可折疊的技術資訊、未連線時的提示橫幅、空的傳輸列表提示。
+- 在新的確認加入流程上接回改版 UI，所有房號長度改用 `ROOM_CODE_LENGTH`。
+- `signaling-client.ts` 補回中文教學註解。
+
+### 2026-12-06 — `aa662c7` Switch room codes to 6 digits and require creator approval to join
+
+- 房號從 6 位英數字改為 **6 位純數字**，以 Web Crypto + rejection sampling 產生。
+- 新增**建立者確認加入**機制：`join:pending`、`join:request`、`join:decision`、`join:cancelled`、`room:joined`；加入請求 60 秒逾時；累積拒絕 3 次關閉房間。
+- 錯誤改為錯誤代碼（`RoomErrorCode`），中文文案集中在前端 `lib/config.ts`。
+- Signaling 以 WebSocket 連線本身判斷寄件者，不再信任訊息裡的 `peerId` / `fromPeerId`；未確認的連線不能轉送 signal。
+- 房間有效期分為等待中 5 分鐘、配對後閒置 15 分鐘；新增註冊逾時 10 秒與 64K 字元訊息上限。
+- 加入不存在的房號不再憑空建立房間（`room-not-found`）；房號碰撞回 `room-exists`，前端自動換碼重試。
+- 前端改為只在建立 / 加入房間時才連 signaling（不再預先連到 `LOBBY`），並忽略舊連線的延遲事件。
+- 刪除重複的 `apps/web/lib/shared.ts`，前端直接 import `@airbridge/shared`（`next.config.ts` 加上 `transpilePackages`）。
+- 新增連線狀態 `idle`。
+
+這個 commit 是套用一份外部提供的 patch 檔，patch 的原作者與撰寫過程無法從 Git 紀錄確認。
+
+## 2026-03-28 — `3f87bff` Initial commit
+
+最初的 MVP：
+
+- npm workspaces monorepo：`apps/web`（Next.js）、`apps/signaling`（Cloudflare Worker + Durable Object）、`packages/shared`。
+- 建立 / 加入房間（6 位英數字短碼、分享連結），雙人房。
+- WebRTC DataChannel 傳送文字、圖片、一般檔案（≤10MB），64KB 分塊與 `bufferedAmount` 流量控制。
+- 圖片預覽、檔案下載、傳輸進度。
+- 中文 README，說明架構、傳輸協定與部署方式。
+
+初始 commit 之前的開發過程沒有留下 Git 紀錄。
