@@ -6,7 +6,6 @@ import {
   createPeerId,
   createRoomCode,
   formatBytes,
-  formatRoomCode,
   isValidRoomCode,
   normalizeRoomCode,
   shortPeerId,
@@ -31,6 +30,11 @@ const NON_FATAL_ROOM_ERRORS: ReadonlySet<RoomErrorCode> = new Set<RoomErrorCode>
   "peer-not-found"
 ]);
 
+// 大字顯示房號用：123456 -> "1 2 3 4 5 6"，搭配 .room-code-display 的字距。
+function formatRoomCodeDisplay(roomCode: string): string {
+  return roomCode ? roomCode.split("").join(" ") : "";
+}
+
 function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
   switch (stage) {
     case "signaling-ready":
@@ -44,6 +48,8 @@ function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
 }
 
 export function AirBridgeClient() {
+  // 這一段 useState 是整個頁面的「畫面狀態」。
+  // 可以把它想成：畫面上有哪些資訊會變，就各自存一份 state。
   const [peerId] = useState(() => createPeerId());
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -64,6 +70,7 @@ export function AirBridgeClient() {
   const stageRef = useRef<ConnectionStage>("idle");
   const createAttemptsRef = useRef(0);
 
+  // 當房號存在時，組出一個可分享的網址給另一台裝置加入。
   const shareLink = useMemo(() => {
     if (!roomCode || typeof window === "undefined") {
       return "";
@@ -79,6 +86,7 @@ export function AirBridgeClient() {
   }, [connectionStage]);
 
   useEffect(() => {
+    // 頁面第一次開啟時，如果網址裡已經帶 room 參數，就先幫使用者填入加入短碼。
     const roomFromUrl = new URLSearchParams(window.location.search).get("room");
 
     if (roomFromUrl) {
@@ -159,6 +167,8 @@ export function AirBridgeClient() {
   };
 
   useEffect(() => {
+    // 這裡是整個頁面和「signaling + WebRTC」接起來的核心初始化區。
+    // 頁面載入後，會建立 SignalingClient 與 AirBridgePeer，並開始連線。
     const signaling = new SignalingClient({
       signalingUrl: SIGNALING_URL,
       peerId,
@@ -287,11 +297,13 @@ export function AirBridgeClient() {
   }, [peerId]);
 
   const handleCreateRoom = () => {
+    // 使用者按下「建立房間」按鈕後的處理流程。
     createAttemptsRef.current = 0;
     startCreateRoom();
   };
 
   const handleJoinRoom = () => {
+    // 使用者按下「加入房間」按鈕後的處理流程。
     const normalizedCode = normalizeRoomCode(joinCode);
     const signaling = signalingRef.current;
 
@@ -333,6 +345,7 @@ export function AirBridgeClient() {
   };
 
   const handleCopyLink = async () => {
+    // 把目前房間的分享連結複製到剪貼簿。
     if (!shareLink) {
       return;
     }
@@ -342,6 +355,7 @@ export function AirBridgeClient() {
   };
 
   const handleSendText = async () => {
+    // 把文字訊息交給 WebRTC peer 傳送。
     const peer = peerRef.current;
 
     if (!peer || !textMessage.trim()) {
@@ -353,6 +367,7 @@ export function AirBridgeClient() {
   };
 
   const handleFileInput = async (files: FileList | null) => {
+    // 處理檔案選擇器或拖放進來的檔案。
     if (!files?.length) {
       return;
     }
@@ -381,35 +396,70 @@ export function AirBridgeClient() {
 
   const canSend = connectionStage === "webrtc-connected";
   const stageClass = stageTone(connectionStage);
+  const isSignalingUsable = connectionStage !== "signaling-connecting";
+  const normalizedJoinCode = normalizeRoomCode(joinCode);
+  const canCreateRoom = isSignalingUsable;
+  const canJoinRoom = isSignalingUsable && isValidRoomCode(normalizedJoinCode);
+  const currentRoomDisplay = formatRoomCodeDisplay(roomCode);
+  const nextActionMessage = canSend
+    ? "已連線成功，現在可以互傳文字、圖片或檔案。"
+    : roomRole === "creator"
+      ? joinRequestPeerId
+        ? "有裝置想加入：核對裝置代號一致後按「允許加入」。"
+        : "把房號或分享連結傳給另一台裝置，等對方加入。"
+      : roomRole === "joiner"
+        ? "已送出加入請求，請在建立房間的裝置上確認你的裝置代號並按「允許」。"
+        : `先建立房間，或輸入 ${ROOM_CODE_LENGTH} 位數字房號加入。`;
+  const quickSteps = [
+    `建立房間，取得 ${ROOM_CODE_LENGTH} 位數字房號。`,
+    "另一台裝置輸入相同房號，或直接開分享連結。",
+    "建立者核對對方的裝置代號後按「允許加入」。",
+    "狀態顯示已連線後，就可以開始傳文字或檔案。"
+  ];
 
   return (
     <main className="page-shell">
+      {/* 頁首 Hero 區：品牌名稱、產品簡介、三張功能說明卡 */}
       <section className="hero">
         <div>
           <h1>AirBridge</h1>
           <p>
-            純 WebRTC DataChannel 的瀏覽器傳輸 MVP。這一版不做伺服器檔案中轉，只靠 signaling 協助建立 P2P。
+            讓兩台裝置直接互傳文字、圖片和檔案。資料不經過伺服器儲存，只用 signaling 幫你把雙方接上線。
           </p>
+        </div>
+
+        <div className="hero-callout">
+          <strong>最快開始方式</strong>
+          <ol className="hero-steps">
+            {quickSteps.map((step, index) => (
+              <li key={step}>
+                <span>{index + 1}</span>
+                <p>{step}</p>
+              </li>
+            ))}
+          </ol>
         </div>
 
         <div className="hero-grid">
           <div className="stat-card">
-            <strong>傳輸方式</strong>
-            <p>文字、圖片、檔案全部走 P2P，不經過伺服器儲存。</p>
+            <strong>不走伺服器中轉</strong>
+            <p>文字、圖片、檔案都直接在裝置之間傳送，不先上傳到伺服器。</p>
           </div>
           <div className="stat-card">
-            <strong>Metadata 先行</strong>
-            <p>檔案一定先傳檔名、大小、MIME type，再傳 chunk。</p>
+            <strong>6 位數字房號</strong>
+            <p>現在只要輸入 {ROOM_CODE_LENGTH} 位數字，比英數混合房號更容易在手機上操作；加入前還需要建立者確認。</p>
           </div>
           <div className="stat-card">
-            <strong>bufferedAmount 控流</strong>
-            <p>DataChannel 水位過高時暫停送出，避免塞爆通道。</p>
+            <strong>連線成功再傳送</strong>
+            <p>畫面會先告訴你能不能開始傳送，減少還沒配對完成就誤操作的情況。</p>
           </div>
         </div>
       </section>
 
+      {/* 中間主要工作區：左邊是房間/連線狀態，右邊是傳輸操作面板 */}
       <section className="workspace">
         <div className="panel">
+          {/* 左側面板：顯示目前連線狀態、建立/加入房間、房間資訊 */}
           <h2>房間與連線狀態</h2>
           <div className="status-grid">
             <div className="status-pill">
@@ -421,8 +471,13 @@ export function AirBridgeClient() {
             </div>
 
             <div className="room-box">
+              {/* 目前狀態卡：顯示目前連線說明與錯誤訊息 */}
               <strong>目前狀態</strong>
               <p>{statusMessage}</p>
+              <div className="next-action">
+                <strong>下一步</strong>
+                <p>{nextActionMessage}</p>
+              </div>
               {errorMessage ? <div className="error-text">{errorMessage}</div> : null}
             </div>
 
@@ -445,60 +500,103 @@ export function AirBridgeClient() {
             ) : null}
 
             <div className="room-box">
-              <div className="field-row">
-                <div className="field">
-                  <label htmlFor="join-code">建立房間，或輸入 {ROOM_CODE_LENGTH} 位數字短碼加入</label>
-                  <input
-                    id="join-code"
-                    value={formatRoomCode(joinCode)}
-                    onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
-                    placeholder="例如 123 456"
-                    inputMode="numeric"
-                    pattern="[0-9 ]*"
-                  />
+              {/* 進房操作卡：輸入短碼、建立房間、加入房間 */}
+              <div className="room-actions">
+                <div className="action-card action-card-primary">
+                  <div className="action-card-header">
+                    <strong>建立新房間</strong>
+                    <span className="hint">由你先發起</span>
+                  </div>
+                  <p>按一下就會產生 {ROOM_CODE_LENGTH} 位數字房號。把房號或連結傳給另一台裝置即可。</p>
+                  <div className="button-row">
+                    <button className="button" type="button" onClick={handleCreateRoom} disabled={!canCreateRoom}>
+                      立即建立房間
+                    </button>
+                  </div>
                 </div>
-                <div className="button-row">
-                  <button className="button" type="button" onClick={handleCreateRoom}>
-                    建立房間
-                  </button>
-                  <button
-                    className="ghost-button"
-                    type="button"
-                    onClick={handleJoinRoom}
-                    disabled={joinCode.length !== ROOM_CODE_LENGTH}
-                  >
-                    加入房間
-                  </button>
+
+                <div className="action-card">
+                  <div className="action-card-header">
+                    <strong>加入現有房間</strong>
+                    <span className="hint">輸入對方給你的房號</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="join-code">{ROOM_CODE_LENGTH} 位數字房號</label>
+                    <input
+                      id="join-code"
+                      value={joinCode}
+                      onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
+                      placeholder="例如 123456"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={ROOM_CODE_LENGTH}
+                    />
+                    <div className="field-meta">
+                      <span className="hint">只接受數字</span>
+                      <span className="hint">{normalizedJoinCode.length}/{ROOM_CODE_LENGTH}</span>
+                    </div>
+                  </div>
+                  <div className="button-row">
+                    <button className="ghost-button" type="button" onClick={handleJoinRoom} disabled={!canJoinRoom}>
+                      加入這個房間
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
             <div className="room-box">
+              {/* 房間資訊卡：顯示房號、角色、裝置代號，以及可展開的技術資訊與分享連結 */}
               <strong>房間資訊</strong>
-              <p>短碼：{roomCode ? formatRoomCode(roomCode) : "尚未建立 / 加入"}</p>
-              <p>角色：{roomRole ?? "未指定"}</p>
-              <p>裝置代號：{shortPeerId(peerId)}</p>
-              <p>Signaling：{SIGNALING_URL}</p>
+              <div className="room-summary">
+                <div className="summary-card">
+                  <span className="summary-label">目前房號</span>
+                  <strong className="room-code-display">{currentRoomDisplay || "尚未建立 / 加入"}</strong>
+                </div>
+                <div className="summary-card">
+                  <span className="summary-label">你的角色</span>
+                  <strong>{roomRole === "creator" ? "建立者" : roomRole === "joiner" ? "加入者" : "未指定"}</strong>
+                </div>
+                <div className="summary-card">
+                  <span className="summary-label">你的裝置代號</span>
+                  <strong>{shortPeerId(peerId)}</strong>
+                </div>
+              </div>
               <div className="inline-row">
                 <button className="ghost-button" type="button" disabled={!shareLink} onClick={handleCopyLink}>
                   複製分享連結
                 </button>
               </div>
-              {shareLink ? <div className="hint">{shareLink}</div> : null}
+              {shareLink ? <div className="hint share-link">{shareLink}</div> : null}
+              <details className="tech-details">
+                <summary>顯示技術資訊</summary>
+                <div className="tech-details-body">
+                  <p>Peer ID：{peerId}</p>
+                  <p>Signaling：{SIGNALING_URL}</p>
+                </div>
+              </details>
             </div>
           </div>
         </div>
 
         <div className="panel">
+          {/* 右側面板：傳送文字、選檔、拖放上傳 */}
           <h2>傳輸面板</h2>
+          {!canSend ? (
+            <div className="info-banner">
+              連線尚未完成。先讓兩台裝置進到同一個房間，等狀態變成「已連線」後再開始傳送。
+            </div>
+          ) : null}
           <div className="action-grid">
             <div className="field">
+              {/* 文字傳送區 */}
               <label htmlFor="text-message">傳送文字</label>
               <textarea
                 id="text-message"
-                placeholder="輸入要送出的文字"
+                placeholder={canSend ? "輸入要送出的文字" : "等連線完成後才能傳送文字"}
                 value={textMessage}
                 onChange={(event) => setTextMessage(event.target.value)}
+                disabled={!canSend}
               />
               <div className="button-row">
                 <button className="button" type="button" onClick={handleSendText} disabled={!canSend || !textMessage.trim()}>
@@ -507,44 +605,68 @@ export function AirBridgeClient() {
               </div>
             </div>
 
-            <div className="button-row">
-              <label className="ghost-button">
-                選擇圖片
-                <input hidden type="file" accept="image/*" onChange={(event) => void handleFileInput(event.target.files)} />
-              </label>
-              <label className="ghost-button">
-                選擇檔案
-                <input hidden type="file" onChange={(event) => void handleFileInput(event.target.files)} />
-              </label>
+            <div className="field">
+              <label>傳送圖片或檔案</label>
+              <div className="button-row">
+                {/* 檔案選擇按鈕區：一個只收圖片，一個收任何檔案 */}
+                <label className={`ghost-button ${canSend ? "" : "is-disabled"}`}>
+                  選擇圖片
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/*"
+                    disabled={!canSend}
+                    onChange={(event) => void handleFileInput(event.target.files)}
+                  />
+                </label>
+                <label className={`ghost-button ${canSend ? "" : "is-disabled"}`}>
+                  選擇檔案
+                  <input hidden type="file" disabled={!canSend} onChange={(event) => void handleFileInput(event.target.files)} />
+                </label>
+              </div>
             </div>
 
+            {/* 拖放區：桌面版可以直接把檔案拖進來 */}
             <div
-              className={`dropzone ${isDropActive ? "active" : ""}`}
+              className={`dropzone ${isDropActive ? "active" : ""} ${canSend ? "" : "disabled"}`}
               onDragOver={(event) => {
+                if (!canSend) {
+                  return;
+                }
+
                 event.preventDefault();
                 setIsDropActive(true);
               }}
               onDragLeave={() => setIsDropActive(false)}
-              onDrop={(event) => void handleDrop(event)}
+              onDrop={(event) => {
+                if (!canSend) {
+                  return;
+                }
+
+                void handleDrop(event);
+              }}
             >
-              <strong>桌面版可直接拖放圖片或檔案</strong>
+              <strong>{canSend ? "桌面版可直接拖放圖片或檔案" : "連線完成後可拖放圖片或檔案"}</strong>
               <span className="hint">這裡適合 MVP 小檔案，請控制在 10MB 以內。</span>
             </div>
           </div>
         </div>
       </section>
 
+      {/* 底部傳輸列表：顯示每一筆文字/圖片/檔案傳輸的進度與結果 */}
       <section className="panel" style={{ marginTop: 24 }}>
         <h2>傳輸列表</h2>
         <div className="transfer-list">
           {transferItems.length === 0 ? (
-            <div className="room-box">
-              <p>目前還沒有傳輸項目。當 DataChannel 連線成功後，可以先試文字，再試圖片或小檔案。</p>
+            <div className="room-box empty-state">
+              <strong>還沒有傳輸紀錄</strong>
+              <p>當兩台裝置連線成功後，你可以先試傳一段文字，再試圖片或小檔案。</p>
             </div>
           ) : null}
 
           {transferItems.map((item) => (
             <article className="transfer-card" key={item.id}>
+              {/* 單筆傳輸卡：標題、方向、大小、進度、預覽與下載 */}
               <div className="transfer-head">
                 <div>
                   <strong>{item.name || "文字訊息"}</strong>
@@ -580,11 +702,10 @@ export function AirBridgeClient() {
         </div>
       </section>
 
+      {/* 頁尾提醒：告訴使用者目前這版沒有 TURN，某些網路環境可能連不通 */}
       <div className="footer-note">
         注意：此版本沒有 TURN。若 WebRTC 建立失敗，請重試、切換網路，或改在較開放的網路環境測試。
       </div>
     </main>
   );
 }
-
-

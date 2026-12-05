@@ -75,6 +75,47 @@ textarea {
   line-height: 1.6;
 }
 
+.hero-callout {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(38, 57, 51, 0.1);
+}
+
+.hero-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hero-steps li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.hero-steps span {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: white;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.hero-steps p {
+  margin: 2px 0 0;
+  max-width: none;
+}
+
 .hero-grid,
 .workspace {
   display: grid;
@@ -174,6 +215,12 @@ textarea {
   align-items: end;
 }
 
+.field-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .field label {
   font-size: 0.95rem;
   font-weight: 600;
@@ -232,6 +279,12 @@ textarea {
   transform: none;
 }
 
+.ghost-button.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .dropzone {
   display: grid;
   gap: 12px;
@@ -244,6 +297,12 @@ textarea {
 .dropzone.active {
   border-color: var(--brand);
   background: rgba(28, 124, 104, 0.08);
+}
+
+.dropzone.disabled {
+  opacity: 0.65;
+  border-style: solid;
+  background: rgba(92, 108, 103, 0.06);
 }
 
 .hint,
@@ -259,6 +318,93 @@ textarea {
 
 .error-text {
   color: var(--danger);
+}
+
+.next-action {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.next-action p {
+  margin-bottom: 0;
+}
+
+.room-actions,
+.room-summary {
+  display: grid;
+  gap: 12px;
+}
+
+.room-actions {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.action-card,
+.summary-card,
+.info-banner {
+  border-radius: 18px;
+  border: 1px solid var(--line);
+}
+
+.action-card,
+.summary-card {
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.action-card-primary {
+  background: linear-gradient(145deg, rgba(28, 124, 104, 0.14), rgba(255, 255, 255, 0.78));
+}
+
+.action-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.summary-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.room-code-display {
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  letter-spacing: 0.28em;
+}
+
+.share-link {
+  margin-top: 10px;
+  word-break: break-all;
+}
+
+.tech-details {
+  margin-top: 14px;
+}
+
+.tech-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.tech-details-body {
+  margin-top: 10px;
+}
+
+.tech-details-body p {
+  margin: 0 0 6px;
+}
+
+.info-banner {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  background: rgba(213, 142, 49, 0.11);
+  color: #7a5416;
 }
 
 .transfer-card {
@@ -298,6 +444,10 @@ textarea {
   font-size: 0.92rem;
 }
 
+.empty-state {
+  text-align: center;
+}
+
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;
@@ -317,5 +467,11 @@ textarea {
     padding: 18px;
     border-radius: 20px;
   }
-}
 
+  .action-card-header,
+  .field-meta {
+    grid-template-columns: 1fr;
+    display: grid;
+    justify-content: initial;
+  }
+}

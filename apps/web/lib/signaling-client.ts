@@ -1,21 +1,33 @@
 import type { SignalingClientMessage, SignalingServerMessage } from "@airbridge/shared";
 
+// 建立 SignalingClient 時，外部必須提供的設定與回呼函式。
+// 可以把它想成「這個工具要正常工作，至少需要哪些東西」。
 interface SignalingClientOptions {
+  // signaling server 的 WebSocket 網址。
   signalingUrl: string;
+  // 目前這個使用者或裝置的唯一識別。
   peerId: string;
+  // 連線成功時要通知外部執行的函式。
   onOpen: () => void;
+  // 連線關閉時要通知外部執行的函式。
   onClose: () => void;
+  // 發生錯誤時，把錯誤訊息交給外部處理。
   onError: (message: string) => void;
+  // 收到 signaling server 訊息後，交給外部處理。
   onMessage: (message: SignalingServerMessage) => void | Promise<void>;
 }
 
+// 這個 client 有兩種進房模式：建立房間或加入房間。
 type JoinMode = "room:create" | "room:join";
 
 export class SignalingClient {
+  // 實際的 WebSocket 連線。還沒連線時會是 null。
   private socket: WebSocket | null = null;
+  // 建立 client 時傳進來的設定。
   private readonly options: SignalingClientOptions;
 
   constructor(options: SignalingClientOptions) {
+    // 把外部傳入的設定存起來，後面各方法都會用到。
     this.options = options;
   }
 
@@ -23,9 +35,12 @@ export class SignalingClient {
   joinRoom(roomCode: string, mode: JoinMode): void {
     this.disposeSocket();
 
+    // 根據 signalingUrl 建立一個可操作的 URL 物件，並把房號帶進網址參數，
+    // 讓 server 知道這次想進哪個房間。
     const url = new URL(this.options.signalingUrl);
     url.searchParams.set("roomCode", roomCode);
 
+    // 正式建立 WebSocket 連線。
     const socket = new WebSocket(url);
     this.socket = socket;
 
@@ -38,6 +53,7 @@ export class SignalingClient {
         return;
       }
 
+      // 連線成功後，先通知外部「已連上」，再立刻送出建房或進房訊息。
       this.options.onOpen();
       this.send({
         type: mode,
@@ -64,29 +80,36 @@ export class SignalingClient {
       }
 
       try {
+        // server 傳來的是 JSON 字串，先解析成 JavaScript 物件，
+        // 再交給外部邏輯處理，這個 client 自己不決定內容。
         const message = JSON.parse(event.data) as SignalingServerMessage;
         void this.options.onMessage(message);
       } catch {
+        // 如果資料格式不對，回報「無法解析」。
         this.options.onError("收到無法解析的 signaling 訊息。");
       }
     });
   }
 
   send(message: SignalingClientMessage): void {
+    // 如果尚未連上 server，就不能送訊息。
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       this.options.onError("signaling 尚未連線完成。");
       return;
     }
 
+    // 把物件轉成 JSON 字串送給 signaling server。
     this.socket.send(JSON.stringify(message));
   }
 
   dispose(): void {
+    // 提供給外部呼叫的清理入口。
     this.disposeSocket();
   }
 
   private disposeSocket(): void {
     if (!this.socket) {
+      // 沒有連線可清理時，直接結束。
       return;
     }
 
