@@ -3,9 +3,18 @@ export const FILE_CHUNK_SIZE = 64 * 1024;
 export const DATA_CHANNEL_LABEL = "airbridge-data";
 export const BUFFERED_AMOUNT_LOW_THRESHOLD = 256 * 1024;
 export const BUFFERED_AMOUNT_HIGH_WATER_MARK = 1024 * 1024;
+export const ROOM_CODE_LENGTH = 6;
+// 房間只有建立者、還沒配對成功時的有效期（短碼暴露窗口），配對後才改用較長的閒置時間。
+export const ROOM_WAITING_TTL_MS = 5 * 60 * 1000;
 export const ROOM_IDLE_TTL_MS = 15 * 60 * 1000;
+// 建立者在這段時間內沒有回應加入請求，請求就自動取消。
+export const JOIN_REQUEST_TIMEOUT_MS = 60 * 1000;
+// 建立者累積拒絕這麼多次後，房間直接關閉，避免被反覆騷擾。
+export const MAX_JOIN_REJECTIONS = 3;
+export const MAX_SIGNALING_MESSAGE_CHARS = 64 * 1024;
 
 export type ConnectionStage =
+  | "idle"
   | "signaling-connecting"
   | "signaling-ready"
   | "peer-waiting"
@@ -72,6 +81,20 @@ export type DataChannelControlMessage =
   | FileCompleteMessage
   | TransferErrorMessage;
 
+export type RoomErrorCode =
+  | "invalid-message"
+  | "forbidden"
+  | "room-not-found"
+  | "room-exists"
+  | "room-full"
+  | "room-busy"
+  | "room-closed"
+  | "room-locked"
+  | "room-expired"
+  | "join-rejected"
+  | "join-timeout"
+  | "peer-not-found";
+
 export type SignalingClientMessage =
   | {
       type: "room:create";
@@ -82,6 +105,13 @@ export type SignalingClientMessage =
       type: "room:join";
       roomCode: string;
       peerId: string;
+    }
+  | {
+      type: "join:decision";
+      roomCode: string;
+      peerId: string;
+      targetPeerId: string;
+      approved: boolean;
     }
   | {
       type: "signal:offer";
@@ -117,6 +147,21 @@ export type SignalingServerMessage =
       peerId: string;
     }
   | {
+      type: "join:pending";
+      roomCode: string;
+      peerId: string;
+    }
+  | {
+      type: "join:request";
+      roomCode: string;
+      peerId: string;
+    }
+  | {
+      type: "join:cancelled";
+      roomCode: string;
+      peerId: string;
+    }
+  | {
       type: "peer:joined";
       roomCode: string;
       peerId: string;
@@ -147,6 +192,7 @@ export type SignalingServerMessage =
   | {
       type: "room:error";
       roomCode?: string;
+      code: RoomErrorCode;
       message: string;
     };
 
@@ -176,15 +222,47 @@ function createUuidLikeId(): string {
   return `fallback-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function createRoomCode(length = 6): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+// 6 位純數字短碼。用 Web Crypto 取亂數，並用 rejection sampling 避免 `% 10` 造成的偏差。
+export function createRoomCode(length = ROOM_CODE_LENGTH): string {
+  const webCrypto = globalThis.crypto;
+
+  if (!webCrypto || typeof webCrypto.getRandomValues !== "function") {
+    throw new Error("目前環境不支援 Web Crypto，無法產生房間短碼。");
+  }
+
+  const limit = 256 - (256 % 10);
+  const buffer = new Uint8Array(length * 2);
   let code = "";
 
-  for (let index = 0; index < length; index += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  while (code.length < length) {
+    webCrypto.getRandomValues(buffer);
+
+    for (const value of buffer) {
+      if (value < limit) {
+        code += String(value % 10);
+
+        if (code.length === length) {
+          break;
+        }
+      }
+    }
   }
 
   return code;
+}
+
+export function isValidRoomCode(code: string): boolean {
+  return new RegExp(`^\\d{${ROOM_CODE_LENGTH}}$`).test(code);
+}
+
+// 只保留數字並截到固定長度，讓使用者貼上 "123 456"、"123-456" 都能用。
+export function normalizeRoomCode(input: string): string {
+  return input.replace(/\D/g, "").slice(0, ROOM_CODE_LENGTH);
+}
+
+// 顯示用：123456 -> "123 456"，比較好讀、好念。
+export function formatRoomCode(code: string): string {
+  return code.length > 3 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
 }
 
 export function createPeerId(): string {
@@ -193,6 +271,11 @@ export function createPeerId(): string {
 
 export function createTransferId(): string {
   return createUuidLikeId();
+}
+
+// 加入確認時，雙方畫面都顯示這個短代號，讓使用者核對是不是自己的另一台裝置。
+export function shortPeerId(peerId: string): string {
+  return peerId.replace(/-/g, "").slice(0, 6).toUpperCase();
 }
 
 export function isImageMimeType(mimeType: string): boolean {

@@ -1,4 +1,4 @@
-﻿import type { SignalingClientMessage, SignalingServerMessage } from "./shared";
+import type { SignalingClientMessage, SignalingServerMessage } from "@airbridge/shared";
 
 interface SignalingClientOptions {
   signalingUrl: string;
@@ -14,44 +14,55 @@ type JoinMode = "room:create" | "room:join";
 export class SignalingClient {
   private socket: WebSocket | null = null;
   private readonly options: SignalingClientOptions;
-  private currentRoomCode = "";
-  private joinMode: JoinMode = "room:join";
 
   constructor(options: SignalingClientOptions) {
     this.options = options;
   }
 
-  connect(roomCode?: string): void {
+  // 只有真的要建立或加入房間時才連線；沒有房間短碼就沒有需要連的 Durable Object。
+  joinRoom(roomCode: string, mode: JoinMode): void {
+    this.disposeSocket();
+
     const url = new URL(this.options.signalingUrl);
+    url.searchParams.set("roomCode", roomCode);
 
-    if (roomCode) {
-      this.currentRoomCode = roomCode;
-    }
+    const socket = new WebSocket(url);
+    this.socket = socket;
 
-    url.searchParams.set("roomCode", this.currentRoomCode || "LOBBY");
-    this.socket = new WebSocket(url);
+    // 換房間或離開房間時舊 socket 的事件還會延遲觸發，用這個檢查把它們忽略掉，
+    // 避免舊連線的 close 事件蓋掉新連線的狀態。
+    const isCurrent = () => this.socket === socket;
 
-    this.socket.addEventListener("open", () => {
+    socket.addEventListener("open", () => {
+      if (!isCurrent()) {
+        return;
+      }
+
       this.options.onOpen();
+      this.send({
+        type: mode,
+        roomCode,
+        peerId: this.options.peerId
+      });
+    });
 
-      if (this.currentRoomCode) {
-        this.send({
-          type: this.joinMode,
-          roomCode: this.currentRoomCode,
-          peerId: this.options.peerId
-        });
+    socket.addEventListener("close", () => {
+      if (isCurrent()) {
+        this.options.onClose();
       }
     });
 
-    this.socket.addEventListener("close", () => {
-      this.options.onClose();
+    socket.addEventListener("error", () => {
+      if (isCurrent()) {
+        this.options.onError("signaling 連線失敗，請確認 Worker 網址是否正確。");
+      }
     });
 
-    this.socket.addEventListener("error", () => {
-      this.options.onError("signaling 連線失敗，請確認 Worker 網址是否正確。");
-    });
+    socket.addEventListener("message", (event) => {
+      if (!isCurrent()) {
+        return;
+      }
 
-    this.socket.addEventListener("message", (event) => {
       try {
         const message = JSON.parse(event.data) as SignalingServerMessage;
         void this.options.onMessage(message);
@@ -59,13 +70,6 @@ export class SignalingClient {
         this.options.onError("收到無法解析的 signaling 訊息。");
       }
     });
-  }
-
-  joinRoom(roomCode: string, mode: JoinMode): void {
-    this.joinMode = mode;
-    this.currentRoomCode = roomCode;
-    this.disposeSocket();
-    this.connect(roomCode);
   }
 
   send(message: SignalingClientMessage): void {
@@ -86,9 +90,9 @@ export class SignalingClient {
       return;
     }
 
-    this.socket.close();
+    // 先把 this.socket 設成 null 再關閉，舊 socket 後續的事件就會被 isCurrent() 擋掉。
+    const socket = this.socket;
     this.socket = null;
+    socket.close();
   }
 }
-
-

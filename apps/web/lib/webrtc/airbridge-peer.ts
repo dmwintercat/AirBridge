@@ -1,5 +1,5 @@
 ﻿import type { Dispatch, SetStateAction } from "react";
-import { STUN_SERVERS, type ConnectionStage, type SignalingClientMessage, type TransferItem } from "../shared";
+import { STUN_SERVERS, type ConnectionStage, type SignalingClientMessage, type TransferItem } from "@airbridge/shared";
 import { DataChannelProtocol } from "./data-channel-protocol";
 
 interface AirBridgePeerOptions {

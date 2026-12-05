@@ -125,6 +125,11 @@ textarea {
   background: var(--panel-strong);
 }
 
+.join-request {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

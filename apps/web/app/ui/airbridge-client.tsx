@@ -1,19 +1,35 @@
-﻿"use client";
+"use client";
 
 import {
   MAX_FILE_SIZE_BYTES,
+  ROOM_CODE_LENGTH,
   createPeerId,
   createRoomCode,
   formatBytes,
+  formatRoomCode,
+  isValidRoomCode,
+  normalizeRoomCode,
+  shortPeerId,
   type ConnectionStage,
+  type RoomErrorCode,
   type TransferItem
-} from "../../lib/shared";
+} from "@airbridge/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SIGNALING_URL, STAGE_COPY } from "../../lib/config";
+import { ROOM_ERROR_COPY, SIGNALING_URL, STAGE_COPY } from "../../lib/config";
 import { SignalingClient } from "../../lib/signaling-client";
 import { AirBridgePeer } from "../../lib/webrtc/airbridge-peer";
 
 type RoomRole = "creator" | "joiner" | null;
+
+// 短碼剛好撞到使用中的房間時，自動換一組重試的次數上限。
+const MAX_CREATE_ATTEMPTS = 5;
+
+// 這幾種錯誤只代表「這次操作沒成功」，不代表房間已經不能用，所以不退出房間。
+const NON_FATAL_ROOM_ERRORS: ReadonlySet<RoomErrorCode> = new Set<RoomErrorCode>([
+  "invalid-message",
+  "forbidden",
+  "peer-not-found"
+]);
 
 function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
   switch (stage) {
@@ -31,18 +47,22 @@ export function AirBridgeClient() {
   const [peerId] = useState(() => createPeerId());
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [connectionStage, setConnectionStage] = useState<ConnectionStage>("signaling-connecting");
-  const [statusMessage, setStatusMessage] = useState("尚未連線到 signaling。");
+  const [connectionStage, setConnectionStage] = useState<ConnectionStage>("idle");
+  const [statusMessage, setStatusMessage] = useState("尚未建立或加入房間。");
   const [errorMessage, setErrorMessage] = useState("");
   const [textMessage, setTextMessage] = useState("");
   const [transferItems, setTransferItems] = useState<TransferItem[]>([]);
   const [isDropActive, setIsDropActive] = useState(false);
   const [roomRole, setRoomRole] = useState<RoomRole>(null);
+  // 建立者端：正在等待自己按「允許 / 拒絕」的那台裝置。
+  const [joinRequestPeerId, setJoinRequestPeerId] = useState<string | null>(null);
 
   const signalingRef = useRef<SignalingClient | null>(null);
   const peerRef = useRef<AirBridgePeer | null>(null);
   const roomCodeRef = useRef("");
   const roomRoleRef = useRef<RoomRole>(null);
+  const stageRef = useRef<ConnectionStage>("idle");
+  const createAttemptsRef = useRef(0);
 
   const shareLink = useMemo(() => {
     if (!roomCode || typeof window === "undefined") {
@@ -55,30 +75,109 @@ export function AirBridgeClient() {
   }, [roomCode]);
 
   useEffect(() => {
+    stageRef.current = connectionStage;
+  }, [connectionStage]);
+
+  useEffect(() => {
     const roomFromUrl = new URLSearchParams(window.location.search).get("room");
 
     if (roomFromUrl) {
-      setJoinCode(roomFromUrl.toUpperCase());
+      setJoinCode(normalizeRoomCode(roomFromUrl));
     }
   }, []);
+
+  // 下面這幾個函式只用到 ref 和 setState，所以即使被下方 useEffect 的回呼
+  // 捕捉到第一次 render 的版本，行為也一樣。
+  const syncRoomCode = (nextRoomCode: string) => {
+    roomCodeRef.current = nextRoomCode;
+    setRoomCode(nextRoomCode);
+    peerRef.current?.setRoomCode(nextRoomCode);
+  };
+
+  const setRole = (nextRole: RoomRole) => {
+    roomRoleRef.current = nextRole;
+    setRoomRole(nextRole);
+  };
+
+  const startCreateRoom = () => {
+    const signaling = signalingRef.current;
+
+    if (!signaling) {
+      return;
+    }
+
+    const code = createRoomCode();
+
+    setRole("creator");
+    syncRoomCode(code);
+    peerRef.current?.resetPeerState();
+    setJoinRequestPeerId(null);
+    setConnectionStage("signaling-connecting");
+    setStatusMessage("正在建立房間…");
+    setErrorMessage("");
+    signaling.joinRoom(code, "room:create");
+  };
+
+  // 回到「尚未加入房間」的狀態。keepExistingError 用在 signaling 斷線時，
+  // 避免把比較具體的錯誤訊息（例如 Worker 網址錯誤）蓋掉。
+  const leaveRoom = (reason: string, keepExistingError = false) => {
+    signalingRef.current?.dispose();
+    peerRef.current?.resetPeerState();
+    syncRoomCode("");
+    setRole(null);
+    setJoinRequestPeerId(null);
+    setConnectionStage("idle");
+    setStatusMessage("尚未建立或加入房間。");
+    setErrorMessage((current) => (keepExistingError && current ? current : reason));
+  };
+
+  const handleRoomError = (code: RoomErrorCode) => {
+    const text = ROOM_ERROR_COPY[code] ?? "房間發生未知錯誤。";
+
+    // 短碼剛好撞到使用中的房間：自動換一組再試。
+    if (
+      code === "room-exists" &&
+      roomRoleRef.current === "creator" &&
+      createAttemptsRef.current < MAX_CREATE_ATTEMPTS
+    ) {
+      createAttemptsRef.current += 1;
+      startCreateRoom();
+      return;
+    }
+
+    // P2P 一旦連上就不再需要 signaling；房間逾時只是 signaling 被關掉，不該中斷傳輸。
+    if (code === "room-expired" && stageRef.current === "webrtc-connected") {
+      return;
+    }
+
+    if (NON_FATAL_ROOM_ERRORS.has(code)) {
+      setErrorMessage(text);
+      return;
+    }
+
+    leaveRoom(text);
+  };
 
   useEffect(() => {
     const signaling = new SignalingClient({
       signalingUrl: SIGNALING_URL,
       peerId,
       onOpen: () => {
-        setConnectionStage((current) =>
-          current === "peer-waiting" || current === "webrtc-connecting" || current === "webrtc-connected"
-            ? current
-            : "signaling-ready"
-        );
-        setStatusMessage((current) =>
-          roomCodeRef.current ? current : "已連上 signaling，現在可以建立或加入房間。"
-        );
+        setConnectionStage((current) => (current === "signaling-connecting" ? "signaling-ready" : current));
         setErrorMessage("");
       },
       onClose: () => {
-        setStatusMessage("signaling 已斷線。");
+        if (!roomCodeRef.current) {
+          return;
+        }
+
+        // P2P 已經連上時，signaling 斷線不影響傳輸；還沒連上時則是走不下去了。
+        if (stageRef.current === "webrtc-connected") {
+          setStatusMessage("signaling 已斷線（不影響已建立的 P2P 連線）。");
+          return;
+        }
+
+        leaveRoom("與 signaling 的連線中斷，請重新建立或加入房間。", true);
       },
       onError: setErrorMessage,
       onMessage: async (message) => {
@@ -89,23 +188,42 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "room:created") {
-          roomRoleRef.current = "creator";
-          setRoomRole("creator");
+          createAttemptsRef.current = 0;
+          setRole("creator");
           setStatusMessage("房間已建立，等待另一台裝置加入。");
           setConnectionStage("peer-waiting");
           return;
         }
 
+        if (message.type === "join:pending") {
+          setStatusMessage(
+            `已送出加入請求（你的裝置代號：${shortPeerId(peerId)}），請在另一台裝置上確認代號後按「允許」。`
+          );
+          setConnectionStage("peer-waiting");
+          return;
+        }
+
+        if (message.type === "join:request") {
+          setJoinRequestPeerId(message.peerId);
+          setStatusMessage("有裝置想加入房間，請確認後再決定。");
+          return;
+        }
+
+        if (message.type === "join:cancelled") {
+          setJoinRequestPeerId((current) => (current === message.peerId ? null : current));
+          setStatusMessage("加入請求已取消，繼續等待另一台裝置。");
+          return;
+        }
+
         if (message.type === "room:joined") {
-          roomRoleRef.current = "joiner";
-          setRoomRole("joiner");
-          setStatusMessage("已加入房間，等待建立 WebRTC 連線。");
+          setRole("joiner");
+          setStatusMessage("對方已允許加入，等待建立 WebRTC 連線。");
           setConnectionStage("peer-waiting");
           return;
         }
 
         if (message.type === "peer:joined") {
-          setStatusMessage(`已有另一台裝置加入：${message.peerId.slice(0, 8)}。正在進行配對。`);
+          setStatusMessage(`已有另一台裝置加入：${shortPeerId(message.peerId)}。正在進行配對。`);
 
           // 為了避免雙方同時送 offer，只有建立房間的一方主動發起配對。
           if (roomRoleRef.current === "creator") {
@@ -141,8 +259,7 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "room:error") {
-          setErrorMessage(message.message);
-          setConnectionStage("webrtc-failed");
+          handleRoomError(message.code);
         }
       }
     });
@@ -162,7 +279,6 @@ export function AirBridgeClient() {
 
     signalingRef.current = signaling;
     peerRef.current = peer;
-    signaling.connect();
 
     return () => {
       peer.dispose();
@@ -170,49 +286,50 @@ export function AirBridgeClient() {
     };
   }, [peerId]);
 
-  const syncRoomCode = (nextRoomCode: string) => {
-    roomCodeRef.current = nextRoomCode;
-    setRoomCode(nextRoomCode);
-    peerRef.current?.setRoomCode(nextRoomCode);
-  };
-
-  const setRole = (nextRole: RoomRole) => {
-    roomRoleRef.current = nextRole;
-    setRoomRole(nextRole);
-  };
-
   const handleCreateRoom = () => {
-    const code = createRoomCode();
+    createAttemptsRef.current = 0;
+    startCreateRoom();
+  };
+
+  const handleJoinRoom = () => {
+    const normalizedCode = normalizeRoomCode(joinCode);
     const signaling = signalingRef.current;
 
     if (!signaling) {
       return;
     }
 
-    setRole("creator");
-    syncRoomCode(code);
-    peerRef.current?.resetPeerState();
-    setConnectionStage("peer-waiting");
-    setStatusMessage("房間已建立，等待另一台裝置加入。");
-    setErrorMessage("");
-    signaling.joinRoom(code, "room:create");
-  };
-
-  const handleJoinRoom = () => {
-    const normalizedCode = joinCode.trim().toUpperCase();
-    const signaling = signalingRef.current;
-
-    if (!normalizedCode || !signaling) {
+    if (!isValidRoomCode(normalizedCode)) {
+      setErrorMessage(`請輸入 ${ROOM_CODE_LENGTH} 位數字短碼。`);
       return;
     }
 
     setRole("joiner");
     syncRoomCode(normalizedCode);
     peerRef.current?.resetPeerState();
-    setConnectionStage("peer-waiting");
-    setStatusMessage("已送出加入請求，等待房間同步。");
+    setJoinRequestPeerId(null);
+    setConnectionStage("signaling-connecting");
+    setStatusMessage("正在連線並送出加入請求…");
     setErrorMessage("");
     signaling.joinRoom(normalizedCode, "room:join");
+  };
+
+  const handleJoinDecision = (approved: boolean) => {
+    const signaling = signalingRef.current;
+
+    if (!joinRequestPeerId || !signaling) {
+      return;
+    }
+
+    signaling.send({
+      type: "join:decision",
+      roomCode: roomCodeRef.current,
+      peerId,
+      targetPeerId: joinRequestPeerId,
+      approved
+    });
+    setJoinRequestPeerId(null);
+    setStatusMessage(approved ? "已允許，正在配對。" : "已拒絕該裝置，繼續等待。");
   };
 
   const handleCopyLink = async () => {
@@ -309,23 +426,47 @@ export function AirBridgeClient() {
               {errorMessage ? <div className="error-text">{errorMessage}</div> : null}
             </div>
 
+            {joinRequestPeerId ? (
+              <div className="room-box join-request">
+                <strong>有裝置想加入這個房間</strong>
+                <p>
+                  對方的裝置代號：<strong>{shortPeerId(joinRequestPeerId)}</strong>
+                </p>
+                <p className="hint">請確認這個代號和另一台裝置畫面上顯示的「裝置代號」一致，再按允許。不認識的裝置請拒絕。</p>
+                <div className="button-row">
+                  <button className="button" type="button" onClick={() => handleJoinDecision(true)}>
+                    允許加入
+                  </button>
+                  <button className="ghost-button" type="button" onClick={() => handleJoinDecision(false)}>
+                    拒絕
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             <div className="room-box">
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="join-code">建立房間或輸入短碼加入</label>
+                  <label htmlFor="join-code">建立房間，或輸入 {ROOM_CODE_LENGTH} 位數字短碼加入</label>
                   <input
                     id="join-code"
-                    value={joinCode}
-                    onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
-                    placeholder="例如 AB12CD"
-                    maxLength={6}
+                    value={formatRoomCode(joinCode)}
+                    onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
+                    placeholder="例如 123 456"
+                    inputMode="numeric"
+                    pattern="[0-9 ]*"
                   />
                 </div>
                 <div className="button-row">
                   <button className="button" type="button" onClick={handleCreateRoom}>
                     建立房間
                   </button>
-                  <button className="ghost-button" type="button" onClick={handleJoinRoom}>
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={handleJoinRoom}
+                    disabled={joinCode.length !== ROOM_CODE_LENGTH}
+                  >
                     加入房間
                   </button>
                 </div>
@@ -334,9 +475,9 @@ export function AirBridgeClient() {
 
             <div className="room-box">
               <strong>房間資訊</strong>
-              <p>短碼：{roomCode || "尚未建立 / 加入"}</p>
+              <p>短碼：{roomCode ? formatRoomCode(roomCode) : "尚未建立 / 加入"}</p>
               <p>角色：{roomRole ?? "未指定"}</p>
-              <p>Peer ID：{peerId}</p>
+              <p>裝置代號：{shortPeerId(peerId)}</p>
               <p>Signaling：{SIGNALING_URL}</p>
               <div className="inline-row">
                 <button className="ghost-button" type="button" disabled={!shareLink} onClick={handleCopyLink}>

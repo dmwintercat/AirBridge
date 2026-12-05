@@ -11,7 +11,7 @@ import {
   type DataChannelControlMessage,
   type FileMetaMessage,
   type TransferItem
-} from "../shared";
+} from "@airbridge/shared";
 
 interface TransferState {
   item: TransferItem;
