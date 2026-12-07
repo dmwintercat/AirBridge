@@ -18,6 +18,7 @@
 - Vercel 專案設定改為 Root Directory `apps/web`、Install Command `cd ../.. && npm install`（原本的設定無法 build 新版）。
 - `docs/DEVELOPMENT.md` 記錄部署步驟與 Vercel 設定。
 - 專案擁有者在正式網址實測：手機行動網路 ↔ 電腦 Wi-Fi、iPhone Safari 可用；同一個 Wi-Fi 未測試。
+- ROADMAP 新增 P1-10「提高單檔上限到最多 100MB」；P3-1 GB 等級串流改為目前不規劃。
 
 ### 2026-12-06 — `3c8f112` Ignore TypeScript build info files
 
