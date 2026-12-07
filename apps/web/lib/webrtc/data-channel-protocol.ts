@@ -3,10 +3,12 @@ import {
   BUFFERED_AMOUNT_HIGH_WATER_MARK,
   BUFFERED_AMOUNT_LOW_THRESHOLD,
   DATA_CHANNEL_LABEL,
+  FILE_ACK_TIMEOUT_MS,
   FILE_CHUNK_SIZE,
   MAX_FILE_SIZE_BYTES,
   clampProgress,
   createTransferId,
+  formatBytes,
   isImageMimeType,
   type DataChannelControlMessage,
   type FileMetaMessage,
@@ -63,6 +65,7 @@ function parseControlMessage(data: string): DataChannelControlMessage | null {
         ? (value as unknown as DataChannelControlMessage)
         : null;
     case "file-complete":
+    case "file-ack":
       return value as unknown as DataChannelControlMessage;
     case "transfer-error":
       return typeof value.message === "string" ? (value as unknown as DataChannelControlMessage) : null;
@@ -110,6 +113,8 @@ export class DataChannelProtocol {
   private readonly abortedOutgoing = new Set<string>();
   // 我方已經拒絕的「對方送來」傳輸；之後陸續到達的 chunk 直接丟掉，不再報錯。
   private readonly rejectedIncoming = new Set<string>();
+  // 已經送完、正在等對方 file-ack 的傳輸，以及各自的逾時計時器。
+  private readonly pendingAcks = new Map<string, number>();
 
   constructor(options: ProtocolOptions) {
     this.options = options;
@@ -129,10 +134,14 @@ export class DataChannelProtocol {
     this.incomingTransfers.clear();
     this.rejectedIncoming.clear();
     this.abortedOutgoing.clear();
+    // 連線換掉後不可能再收到舊連線的 file-ack；等待中的項目由 markAllPendingAsFailed 標成失敗。
+    this.clearPendingAcks();
   }
 
   // 頁面卸載時呼叫：釋放所有接收檔案的 Object URL。
   dispose(): void {
+    this.clearPendingAcks();
+
     for (const retained of this.retainedObjectUrls) {
       URL.revokeObjectURL(retained.url);
     }
@@ -172,7 +181,7 @@ export class DataChannelProtocol {
     this.ensureChannelReady();
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      throw new Error("檔案超過 10MB 上限。");
+      throw new Error(`檔案超過 ${formatBytes(MAX_FILE_SIZE_BYTES)} 上限。`);
     }
 
     const transferId = createTransferId();
@@ -228,9 +237,10 @@ export class DataChannelProtocol {
         channel.send(encodeChunk(transferId, buffer));
         offset += buffer.byteLength;
 
+        // 這裡的進度只代表「已經交給 DataChannel」，不代表對方已經收到，所以維持 sending。
         this.updateItem(transferId, {
           progress: clampProgress((offset / file.size) * 100),
-          status: offset >= file.size ? "completed" : "sending"
+          status: "sending"
         });
       }
 
@@ -241,11 +251,17 @@ export class DataChannelProtocol {
           transferId
         })
       );
+
+      // 全部送出後進入「等待確認」：要等接收端回傳 file-ack 才算完成。
+      this.updateItem(transferId, { progress: 100, status: "confirming" });
+      this.waitForAck(transferId);
     } catch (error) {
       // 對方主動拒絕時，列表上已經顯示對方給的原因，不要再蓋掉。
       if (!this.abortedOutgoing.has(transferId)) {
         const message = error instanceof Error ? error.message : "檔案傳送失敗。";
         this.updateItem(transferId, { status: "failed", errorMessage: message });
+        // 我方中途放棄時通知接收端，讓對方的項目也顯示失敗，不會一直停在 receiving。
+        this.sendTransferError(transferId, `傳送端中止：${message}`);
       }
 
       this.abortedOutgoing.delete(transferId);
@@ -256,7 +272,7 @@ export class DataChannelProtocol {
   markAllPendingAsFailed(message: string): void {
     this.updateItems((items) =>
       items.map((item) =>
-        item.status === "sending" || item.status === "receiving"
+        item.status === "sending" || item.status === "confirming" || item.status === "receiving"
           ? { ...item, status: "failed", errorMessage: message }
           : item
       )
@@ -345,10 +361,9 @@ export class DataChannelProtocol {
 
         // 收到的位元組數必須剛好等於 file-meta 宣告的大小，否則檔案不完整。
         if (transfer.receivedBytes !== transfer.item.size) {
-          this.updateItem(message.transferId, {
-            status: "failed",
-            errorMessage: `檔案不完整（收到 ${transfer.receivedBytes} / ${transfer.item.size} bytes）。`
-          });
+          const reason = `檔案不完整（收到 ${transfer.receivedBytes} / ${transfer.item.size} bytes）。`;
+          this.updateItem(message.transferId, { status: "failed", errorMessage: reason });
+          this.sendTransferError(message.transferId, `接收端：${reason}`);
           return;
         }
 
@@ -368,12 +383,27 @@ export class DataChannelProtocol {
         });
 
         this.retainObjectUrl(message.transferId, objectUrl, blob.size);
+
+        // 檔案完整組好之後才回傳確認，傳送端收到才會顯示完成。
+        this.sendControl({ type: "file-ack", transferId: message.transferId });
+        return;
+      }
+
+      if (message.type === "file-ack") {
+        // 只接受「我方送出、正在等確認」的項目；其他（重複、過期的確認）直接忽略。
+        if (!this.pendingAcks.has(message.transferId)) {
+          return;
+        }
+
+        this.clearPendingAck(message.transferId);
+        this.updateItem(message.transferId, { status: "completed", progress: 100 });
         return;
       }
 
       if (message.type === "transfer-error") {
         // 可能是對方拒收我方的檔案（停止傳送），也可能是對方送來的檔案出錯。
         this.abortedOutgoing.add(message.transferId);
+        this.clearPendingAck(message.transferId);
         this.incomingTransfers.delete(message.transferId);
         this.updateItem(message.transferId, {
           status: "failed",
@@ -471,11 +501,49 @@ export class DataChannelProtocol {
   }
 
   private sendTransferError(transferId: string, message: string): void {
+    this.sendControl({ type: "transfer-error", transferId, message });
+  }
+
+  // 送出控制訊息；連線已經關閉時就不送（對方也收不到了）。
+  private sendControl(message: DataChannelControlMessage): void {
     if (this.channel?.readyState !== "open") {
       return;
     }
 
-    this.channel.send(encodeTextMessage({ type: "transfer-error", transferId, message }));
+    this.channel.send(encodeTextMessage(message));
+  }
+
+  // 開始等待 file-ack；逾時還沒收到就把項目標成失敗。
+  private waitForAck(transferId: string): void {
+    const timer = window.setTimeout(() => {
+      this.pendingAcks.delete(transferId);
+      this.updateItems((items) =>
+        items.map((item) =>
+          item.id === transferId && item.status === "confirming"
+            ? { ...item, status: "failed", errorMessage: "對方沒有在時間內確認收到，可能沒有收到完整檔案。" }
+            : item
+        )
+      );
+    }, FILE_ACK_TIMEOUT_MS);
+
+    this.pendingAcks.set(transferId, timer);
+  }
+
+  private clearPendingAck(transferId: string): void {
+    const timer = this.pendingAcks.get(transferId);
+
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.pendingAcks.delete(transferId);
+    }
+  }
+
+  private clearPendingAcks(): void {
+    for (const timer of this.pendingAcks.values()) {
+      window.clearTimeout(timer);
+    }
+
+    this.pendingAcks.clear();
   }
 
   // 記錄新的 Object URL；超過總量上限時，從最舊的開始釋放，並在列表上註明。

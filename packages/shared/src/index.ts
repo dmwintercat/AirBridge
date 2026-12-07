@@ -12,6 +12,8 @@ export const JOIN_REQUEST_TIMEOUT_MS = 60 * 1000;
 // 建立者累積拒絕這麼多次後，房間直接關閉，避免被反覆騷擾。
 export const MAX_JOIN_REJECTIONS = 3;
 export const MAX_SIGNALING_MESSAGE_CHARS = 64 * 1024;
+// 傳送端送出 file-complete 後，等接收端回傳 file-ack 的最長時間；超過就視為對方沒收到。
+export const FILE_ACK_TIMEOUT_MS = 30 * 1000;
 
 export type ConnectionStage =
   | "idle"
@@ -23,7 +25,8 @@ export type ConnectionStage =
   | "webrtc-failed";
 
 export type TransferKind = "text" | "image" | "file";
-export type TransferStatus = "pending" | "sending" | "receiving" | "completed" | "failed";
+// confirming：傳送端已經把整個檔案送出，正在等接收端回傳 file-ack 確認收到。
+export type TransferStatus = "pending" | "sending" | "confirming" | "receiving" | "completed" | "failed";
 export type TransferDirection = "send" | "receive";
 
 export interface TransferItem {
@@ -69,6 +72,12 @@ export interface FileCompleteMessage {
   transferId: string;
 }
 
+// 接收端把檔案完整組好（大小也核對過）之後回傳，傳送端收到才標示完成。
+export interface FileAckMessage {
+  type: "file-ack";
+  transferId: string;
+}
+
 export interface TransferErrorMessage {
   type: "transfer-error";
   transferId: string;
@@ -79,6 +88,7 @@ export type DataChannelControlMessage =
   | TextMessage
   | FileMetaMessage
   | FileCompleteMessage
+  | FileAckMessage
   | TransferErrorMessage;
 
 export type RoomErrorCode =
