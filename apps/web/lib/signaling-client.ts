@@ -25,6 +25,10 @@ export class SignalingClient {
   private socket: WebSocket | null = null;
   // 建立 client 時傳進來的設定。
   private readonly options: SignalingClientOptions;
+  // 訊息處理佇列：上一則訊息的 async 處理完成後才處理下一則。
+  // 例如 offer 還在 setRemoteDescription 時就收到 ICE candidate，
+  // 如果同時處理，candidate 可能被加到還沒準備好的連線上。
+  private messageQueue: Promise<void> = Promise.resolve();
 
   constructor(options: SignalingClientOptions) {
     // 把外部傳入的設定存起來，後面各方法都會用到。
@@ -79,16 +83,37 @@ export class SignalingClient {
         return;
       }
 
+      let message: SignalingServerMessage;
+
       try {
         // server 傳來的是 JSON 字串，先解析成 JavaScript 物件，
         // 再交給外部邏輯處理，這個 client 自己不決定內容。
-        const message = JSON.parse(event.data) as SignalingServerMessage;
-        void this.options.onMessage(message);
+        message = JSON.parse(event.data) as SignalingServerMessage;
       } catch {
         // 如果資料格式不對，回報「無法解析」。
         this.options.onError("收到無法解析的 signaling 訊息。");
+        return;
       }
+
+      // 排進佇列依序處理；處理函式丟出的錯誤在這裡接住，避免變成沒人處理的 Promise rejection，
+      // 也避免一則訊息失敗就讓後面的訊息都卡住。
+      this.messageQueue = this.messageQueue
+        .then(async () => {
+          // 排隊期間可能已經換了房間，舊連線的訊息就不要再處理。
+          if (isCurrent()) {
+            await this.options.onMessage(message);
+          }
+        })
+        .catch((error: unknown) => {
+          const detail = error instanceof Error ? error.message : String(error);
+          this.options.onError(`處理 signaling 訊息時發生錯誤：${detail}`);
+        });
     });
+  }
+
+  // signaling 目前是否還連著。P2P 中斷時，外部用它判斷房間是否還能繼續使用。
+  isOpen(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
   }
 
   send(message: SignalingClientMessage): void {

@@ -430,17 +430,12 @@ export class RoomDurableObject {
     this.sessions.delete(peerId);
     this.touch();
 
+    // 建立者走了，房間就沒有人可以核准新的加入者了，所以直接關閉整個房間：
+    // 已加入的人與還在等確認的人都會收到 room-closed，不會卡在「等待另一台裝置」，
+    // 之後有人剛好用同一個房號建立新房間時，也不會和殘留的加入者混在一起。
     if (peerId === this.creatorPeerId) {
-      this.creatorPeerId = null;
-
-      // 建立者走了，還在等確認的人就沒有人可以核准了。
-      if (this.pending) {
-        const pending = this.pending;
-
-        clearTimeout(pending.timer);
-        this.pending = null;
-        this.rejectSocket(pending.socket, "room-closed", "Room creator left");
-      }
+      this.closeRoom("room-closed", "Room creator left");
+      return;
     }
 
     for (const session of this.sessions.values()) {

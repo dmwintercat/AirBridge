@@ -50,7 +50,9 @@ function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
 export function AirBridgeClient() {
   // 這一段 useState 是整個頁面的「畫面狀態」。
   // 可以把它想成：畫面上有哪些資訊會變，就各自存一份 state。
-  const [peerId] = useState(() => createPeerId());
+  // peerId 是隨機產生的，不能在第一次 render 就產生：伺服器預先渲染和瀏覽器各產生一次，
+  // 兩邊的文字對不上就會出現 hydration mismatch。所以先用空字串，等到了瀏覽器再在 useEffect 裡產生。
+  const [peerId, setPeerId] = useState("");
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [connectionStage, setConnectionStage] = useState<ConnectionStage>("idle");
@@ -80,6 +82,10 @@ export function AirBridgeClient() {
     url.searchParams.set("room", roomCode);
     return url.toString();
   }, [roomCode]);
+
+  useEffect(() => {
+    setPeerId(createPeerId());
+  }, []);
 
   useEffect(() => {
     stageRef.current = connectionStage;
@@ -153,8 +159,14 @@ export function AirBridgeClient() {
       return;
     }
 
-    // P2P 一旦連上就不再需要 signaling；房間逾時只是 signaling 被關掉，不該中斷傳輸。
-    if (code === "room-expired" && stageRef.current === "webrtc-connected") {
+    // P2P 一旦連上就不再需要 signaling；房間逾時或建立者的 signaling 斷線只是 signaling 被關掉，
+    // 不該中斷傳輸。之後 P2P 也斷掉時，onConnectionStageChange 會發現 signaling 已經不在而離開房間。
+    if ((code === "room-expired" || code === "room-closed") && stageRef.current === "webrtc-connected") {
+      setStatusMessage(
+        code === "room-closed"
+          ? "建立房間的裝置已離開 signaling（不影響已建立的 P2P 連線）。"
+          : "房間已逾時（不影響已建立的 P2P 連線）。"
+      );
       return;
     }
 
@@ -166,9 +178,22 @@ export function AirBridgeClient() {
     leaveRoom(text);
   };
 
+  // WebRTC 協商（offer / answer / ICE）失敗時，讓畫面進入失敗狀態，而不是一直停在「建立中」。
+  const handleNegotiationError = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    setConnectionStage("webrtc-failed");
+    setStatusMessage("WebRTC 配對失敗，請重新建立或加入房間。");
+    setErrorMessage(`WebRTC 配對失敗：${detail}`);
+  };
+
   useEffect(() => {
     // 這裡是整個頁面和「signaling + WebRTC」接起來的核心初始化區。
     // 頁面載入後，會建立 SignalingClient 與 AirBridgePeer，並開始連線。
+    // peerId 要等瀏覽器端產生後才有值，在那之前先不建立。
+    if (!peerId) {
+      return;
+    }
+
     const signaling = new SignalingClient({
       signalingUrl: SIGNALING_URL,
       peerId,
@@ -238,33 +263,61 @@ export function AirBridgeClient() {
           // 為了避免雙方同時送 offer，只有建立房間的一方主動發起配對。
           if (roomRoleRef.current === "creator") {
             setConnectionStage("webrtc-connecting");
-            await peer.handlePeerJoined(message.peerId);
+
+            try {
+              await peer.handlePeerJoined(message.peerId);
+            } catch (error) {
+              handleNegotiationError(error);
+            }
           }
           return;
         }
 
         if (message.type === "peer:left") {
-          setStatusMessage("對方已離開房間。");
-          setConnectionStage("peer-waiting");
+          // 對方離開後，舊的 RTCPeerConnection 與 DataChannel 都不能再用了，整條連線丟掉。
+          // 下一台裝置加入時會從一條全新的連線開始配對。
           peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
+          peer.resetPeerState();
+          setConnectionStage("peer-waiting");
+          setStatusMessage(
+            roomRoleRef.current === "creator"
+              ? "對方已離開房間，可以讓同一台或另一台裝置重新加入。"
+              : "對方已離開房間。"
+          );
           return;
         }
 
         if (message.type === "signal:offer") {
           setStatusMessage("收到 offer，正在建立 WebRTC 連線。");
           setConnectionStage("webrtc-connecting");
-          await peer.handleOffer(message.fromPeerId, message.payload);
+
+          try {
+            await peer.handleOffer(message.fromPeerId, message.payload);
+          } catch (error) {
+            handleNegotiationError(error);
+          }
           return;
         }
 
         if (message.type === "signal:answer") {
           setStatusMessage("收到 answer，準備完成連線。");
-          await peer.handleAnswer(message.payload);
+
+          try {
+            await peer.handleAnswer(message.fromPeerId, message.payload);
+          } catch (error) {
+            handleNegotiationError(error);
+          }
           return;
         }
 
         if (message.type === "signal:ice-candidate") {
-          await peer.handleRemoteIceCandidate(message.payload);
+          try {
+            await peer.handleRemoteIceCandidate(message.fromPeerId, message.payload);
+          } catch (error) {
+            // 單一 candidate 加不進去不一定代表配對失敗（可能還有其他可用的路徑），
+            // 所以只顯示錯誤，不直接把狀態設為失敗；真的連不上時 ICE 會回報 failed。
+            setErrorMessage(`加入 ICE candidate 失敗：${error instanceof Error ? error.message : String(error)}`);
+          }
           return;
         }
 
@@ -280,6 +333,13 @@ export function AirBridgeClient() {
         signaling.send(signal);
       },
       onConnectionStageChange: (stage, message) => {
+        // P2P 斷了，而且 signaling 也已經不在（房間逾時或建立者已離開）：
+        // 這個房間已經無法重新配對，直接回到初始畫面，請使用者重新建立或加入。
+        if (stage === "webrtc-failed" && roomCodeRef.current && !signaling.isOpen()) {
+          leaveRoom("P2P 連線已結束，房間也已關閉，請重新建立或加入房間。");
+          return;
+        }
+
         setConnectionStage(stage);
         setStatusMessage(message);
       },
@@ -380,7 +440,7 @@ export function AirBridgeClient() {
 
     for (const file of Array.from(files)) {
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        setErrorMessage(`檔案 ${file.name} 超過 10MB，MVP 不支援。`);
+        setErrorMessage(`檔案 ${file.name} 超過 ${formatBytes(MAX_FILE_SIZE_BYTES)} 上限，目前不支援。`);
         continue;
       }
 
@@ -398,8 +458,9 @@ export function AirBridgeClient() {
   const stageClass = stageTone(connectionStage);
   const isSignalingUsable = connectionStage !== "signaling-connecting";
   const normalizedJoinCode = normalizeRoomCode(joinCode);
-  const canCreateRoom = isSignalingUsable;
-  const canJoinRoom = isSignalingUsable && isValidRoomCode(normalizedJoinCode);
+  // peerId 還沒在瀏覽器端產生前（頁面剛載入的一瞬間），先不允許建立或加入。
+  const canCreateRoom = Boolean(peerId) && isSignalingUsable;
+  const canJoinRoom = canCreateRoom && isValidRoomCode(normalizedJoinCode);
   const currentRoomDisplay = formatRoomCodeDisplay(roomCode);
   const nextActionMessage = canSend
     ? "已連線成功，現在可以互傳文字、圖片或檔案。"
@@ -559,7 +620,7 @@ export function AirBridgeClient() {
                 </div>
                 <div className="summary-card">
                   <span className="summary-label">你的裝置代號</span>
-                  <strong>{shortPeerId(peerId)}</strong>
+                  <strong>{peerId ? shortPeerId(peerId) : "產生中…"}</strong>
                 </div>
               </div>
               <div className="inline-row">
@@ -647,7 +708,7 @@ export function AirBridgeClient() {
               }}
             >
               <strong>{canSend ? "桌面版可直接拖放圖片或檔案" : "連線完成後可拖放圖片或檔案"}</strong>
-              <span className="hint">這裡適合 MVP 小檔案，請控制在 10MB 以內。</span>
+              <span className="hint">這裡適合 MVP 小檔案，單檔上限 {formatBytes(MAX_FILE_SIZE_BYTES)}。</span>
             </div>
           </div>
         </div>
@@ -685,7 +746,11 @@ export function AirBridgeClient() {
 
               <div className="transfer-meta">
                 狀態：{item.status}
-                {item.errorMessage ? ` / 失敗原因：${item.errorMessage}` : ""}
+                {item.errorMessage
+                  ? item.status === "failed"
+                    ? ` / 失敗原因：${item.errorMessage}`
+                    : ` / 備註：${item.errorMessage}`
+                  : ""}
               </div>
 
               {item.previewUrl ? <img className="preview-image" src={item.previewUrl} alt={item.name} /> : null}

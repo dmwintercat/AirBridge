@@ -19,6 +19,58 @@ interface TransferState {
   receivedBytes: number;
 }
 
+// 接收到的檔案會以 Object URL 的形式留在記憶體裡供預覽與下載。
+// 超過這個總量時，從最舊的檔案開始釋放，避免長時間使用時記憶體只增不減。
+const MAX_RETAINED_RECEIVED_BYTES = 100 * 1024 * 1024;
+
+// 同時接收中的檔案數量上限，避免對方一次開很多個傳輸把記憶體塞滿。
+const MAX_CONCURRENT_INCOMING_TRANSFERS = 4;
+
+interface RetainedObjectUrl {
+  transferId: string;
+  url: string;
+  size: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+// DataChannel 收到的 JSON 來自另一台裝置，不能直接相信；先確認欄位型別都正確。
+function parseControlMessage(data: string): DataChannelControlMessage | null {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return null;
+  }
+
+  if (!isRecord(value) || typeof value.transferId !== "string" || value.transferId.length === 0) {
+    return null;
+  }
+
+  switch (value.type) {
+    case "text":
+      return typeof value.text === "string" && typeof value.createdAt === "number"
+        ? (value as unknown as DataChannelControlMessage)
+        : null;
+    case "file-meta":
+      return typeof value.name === "string" &&
+        typeof value.mimeType === "string" &&
+        Number.isSafeInteger(value.size) &&
+        (value.kind === "image" || value.kind === "file")
+        ? (value as unknown as DataChannelControlMessage)
+        : null;
+    case "file-complete":
+      return value as unknown as DataChannelControlMessage;
+    case "transfer-error":
+      return typeof value.message === "string" ? (value as unknown as DataChannelControlMessage) : null;
+    default:
+      return null;
+  }
+}
+
 interface ProtocolOptions {
   onTransferItemsChange: Dispatch<SetStateAction<TransferItem[]>>;
   onError: (message: string) => void;
@@ -52,6 +104,12 @@ export class DataChannelProtocol {
   private channel: RTCDataChannel | null = null;
   private readonly options: ProtocolOptions;
   private readonly incomingTransfers = new Map<string, TransferState>();
+  // 依建立順序記錄接收檔案的 Object URL，方便從最舊的開始釋放。
+  private retainedObjectUrls: RetainedObjectUrl[] = [];
+  // 被接收端拒絕或中止的「我方送出」傳輸；傳送迴圈看到就停止。
+  private readonly abortedOutgoing = new Set<string>();
+  // 我方已經拒絕的「對方送來」傳輸；之後陸續到達的 chunk 直接丟掉，不再報錯。
+  private readonly rejectedIncoming = new Set<string>();
 
   constructor(options: ProtocolOptions) {
     this.options = options;
@@ -69,6 +127,17 @@ export class DataChannelProtocol {
   detachChannel(): void {
     this.channel = null;
     this.incomingTransfers.clear();
+    this.rejectedIncoming.clear();
+    this.abortedOutgoing.clear();
+  }
+
+  // 頁面卸載時呼叫：釋放所有接收檔案的 Object URL。
+  dispose(): void {
+    for (const retained of this.retainedObjectUrls) {
+      URL.revokeObjectURL(retained.url);
+    }
+
+    this.retainedObjectUrls = [];
   }
 
   async sendText(text: string): Promise<void> {
@@ -131,30 +200,57 @@ export class DataChannelProtocol {
       kind
     };
 
+    // 記住開始傳送時的 DataChannel。傳到一半連線被換掉或關閉時，
+    // 不能再用 `this.channel?.send()` 默默略過，否則會把沒送完的檔案標成完成。
+    const channel = this.channel as RTCDataChannel;
+    const assertChannelStillOpen = () => {
+      if (this.abortedOutgoing.has(transferId)) {
+        throw new Error(`對方停止接收 ${file.name}。`);
+      }
+
+      if (this.channel !== channel || channel.readyState !== "open") {
+        throw new Error(`連線中斷，${file.name} 沒有傳完。`);
+      }
+    };
+
     this.updateItems((items) => [item, ...items]);
-    this.channel?.send(encodeTextMessage(metaMessage));
 
-    let offset = 0;
+    try {
+      channel.send(encodeTextMessage(metaMessage));
 
-    while (offset < file.size) {
-      const blobChunk = file.slice(offset, offset + FILE_CHUNK_SIZE);
-      const buffer = await blobChunk.arrayBuffer();
-      await this.waitForBufferedAmount();
-      this.channel?.send(encodeChunk(transferId, buffer));
-      offset += buffer.byteLength;
+      let offset = 0;
 
-      this.updateItem(transferId, {
-        progress: clampProgress((offset / file.size) * 100),
-        status: offset >= file.size ? "completed" : "sending"
-      });
+      while (offset < file.size) {
+        const blobChunk = file.slice(offset, offset + FILE_CHUNK_SIZE);
+        const buffer = await blobChunk.arrayBuffer();
+        await this.waitForBufferedAmount(channel);
+        assertChannelStillOpen();
+        channel.send(encodeChunk(transferId, buffer));
+        offset += buffer.byteLength;
+
+        this.updateItem(transferId, {
+          progress: clampProgress((offset / file.size) * 100),
+          status: offset >= file.size ? "completed" : "sending"
+        });
+      }
+
+      assertChannelStillOpen();
+      channel.send(
+        encodeTextMessage({
+          type: "file-complete",
+          transferId
+        })
+      );
+    } catch (error) {
+      // 對方主動拒絕時，列表上已經顯示對方給的原因，不要再蓋掉。
+      if (!this.abortedOutgoing.has(transferId)) {
+        const message = error instanceof Error ? error.message : "檔案傳送失敗。";
+        this.updateItem(transferId, { status: "failed", errorMessage: message });
+      }
+
+      this.abortedOutgoing.delete(transferId);
+      throw error;
     }
-
-    this.channel?.send(
-      encodeTextMessage({
-        type: "file-complete",
-        transferId
-      })
-    );
   }
 
   markAllPendingAsFailed(message: string): void {
@@ -173,7 +269,12 @@ export class DataChannelProtocol {
 
   private async handleMessage(data: string | ArrayBuffer): Promise<void> {
     if (typeof data === "string") {
-      const message = JSON.parse(data) as DataChannelControlMessage;
+      const message = parseControlMessage(data);
+
+      if (!message) {
+        this.options.onError("收到格式不正確的傳輸訊息，已忽略。");
+        return;
+      }
 
       if (message.type === "text") {
         this.updateItems((items) => [
@@ -195,6 +296,22 @@ export class DataChannelProtocol {
       }
 
       if (message.type === "file-meta") {
+        // 傳送端也會檢查大小，但接收端不能只相信對方：超過上限、負數或重複的傳輸都直接拒絕。
+        if (message.size < 0 || message.size > MAX_FILE_SIZE_BYTES) {
+          this.rejectIncoming(message.transferId, message.name, "對方傳來的檔案超過大小上限，已拒絕接收。");
+          return;
+        }
+
+        if (this.incomingTransfers.has(message.transferId)) {
+          this.options.onError("收到重複的傳輸編號，已忽略。");
+          return;
+        }
+
+        if (this.incomingTransfers.size >= MAX_CONCURRENT_INCOMING_TRANSFERS) {
+          this.rejectIncoming(message.transferId, message.name, "同時接收的檔案太多，已拒絕接收。");
+          return;
+        }
+
         const item: TransferItem = {
           id: message.transferId,
           kind: message.kind,
@@ -224,6 +341,17 @@ export class DataChannelProtocol {
           return;
         }
 
+        this.incomingTransfers.delete(message.transferId);
+
+        // 收到的位元組數必須剛好等於 file-meta 宣告的大小，否則檔案不完整。
+        if (transfer.receivedBytes !== transfer.item.size) {
+          this.updateItem(message.transferId, {
+            status: "failed",
+            errorMessage: `檔案不完整（收到 ${transfer.receivedBytes} / ${transfer.item.size} bytes）。`
+          });
+          return;
+        }
+
         const blobParts = transfer.chunks.map((chunk) => {
           const copy = new Uint8Array(chunk.byteLength);
           copy.set(chunk);
@@ -239,11 +367,14 @@ export class DataChannelProtocol {
           downloadUrl: objectUrl
         });
 
-        this.incomingTransfers.delete(message.transferId);
+        this.retainObjectUrl(message.transferId, objectUrl, blob.size);
         return;
       }
 
       if (message.type === "transfer-error") {
+        // 可能是對方拒收我方的檔案（停止傳送），也可能是對方送來的檔案出錯。
+        this.abortedOutgoing.add(message.transferId);
+        this.incomingTransfers.delete(message.transferId);
         this.updateItem(message.transferId, {
           status: "failed",
           errorMessage: message.message
@@ -257,7 +388,21 @@ export class DataChannelProtocol {
     const transfer = this.incomingTransfers.get(transferId);
 
     if (!transfer) {
-      this.options.onError("收到未知 transferId 的 chunk。");
+      if (!this.rejectedIncoming.has(transferId)) {
+        this.options.onError("收到未知 transferId 的 chunk。");
+      }
+      return;
+    }
+
+    // 收到的資料量不能超過對方宣告的大小，超過就停止接收並丟掉已收到的部分。
+    if (transfer.receivedBytes + body.byteLength > transfer.item.size) {
+      this.incomingTransfers.delete(transferId);
+      this.rejectedIncoming.add(transferId);
+      this.updateItem(transferId, {
+        status: "failed",
+        errorMessage: "收到的資料超過宣告的檔案大小，已停止接收。"
+      });
+      this.sendTransferError(transferId, "接收端收到的資料超過宣告的檔案大小。");
       return;
     }
 
@@ -270,13 +415,7 @@ export class DataChannelProtocol {
     });
   }
 
-  private async waitForBufferedAmount(): Promise<void> {
-    const channel = this.channel;
-
-    if (!channel) {
-      throw new Error("DataChannel 尚未建立。");
-    }
-
+  private async waitForBufferedAmount(channel: RTCDataChannel): Promise<void> {
     if (channel.bufferedAmount <= BUFFERED_AMOUNT_HIGH_WATER_MARK) {
       return;
     }
@@ -302,11 +441,60 @@ export class DataChannelProtocol {
       channel.addEventListener("bufferedamountlow", onLow);
 
       const timer = window.setInterval(() => {
-        if (channel.bufferedAmount <= BUFFERED_AMOUNT_LOW_THRESHOLD) {
+        // 連線關閉時 bufferedAmount 不會再下降，也要結束等待，交給呼叫端判斷要不要中止。
+        if (channel.readyState !== "open" || channel.bufferedAmount <= BUFFERED_AMOUNT_LOW_THRESHOLD) {
           finish();
         }
       }, 60);
     });
+  }
+
+  // 拒絕對方的檔案：在列表上顯示失敗，並通知傳送端。
+  private rejectIncoming(transferId: string, name: string, reason: string): void {
+    this.rejectedIncoming.add(transferId);
+    this.updateItems((items) => [
+      {
+        id: transferId,
+        kind: "file",
+        name,
+        size: 0,
+        mimeType: "application/octet-stream",
+        direction: "receive",
+        progress: 0,
+        status: "failed",
+        errorMessage: reason,
+        createdAt: Date.now()
+      },
+      ...items
+    ]);
+    this.sendTransferError(transferId, reason);
+  }
+
+  private sendTransferError(transferId: string, message: string): void {
+    if (this.channel?.readyState !== "open") {
+      return;
+    }
+
+    this.channel.send(encodeTextMessage({ type: "transfer-error", transferId, message }));
+  }
+
+  // 記錄新的 Object URL；超過總量上限時，從最舊的開始釋放，並在列表上註明。
+  private retainObjectUrl(transferId: string, url: string, size: number): void {
+    this.retainedObjectUrls.push({ transferId, url, size });
+
+    let total = this.retainedObjectUrls.reduce((sum, retained) => sum + retained.size, 0);
+
+    // 至少保留最新的一個，即使它本身就超過上限。
+    while (total > MAX_RETAINED_RECEIVED_BYTES && this.retainedObjectUrls.length > 1) {
+      const oldest = this.retainedObjectUrls.shift() as RetainedObjectUrl;
+      total -= oldest.size;
+      URL.revokeObjectURL(oldest.url);
+      this.updateItem(oldest.transferId, {
+        previewUrl: undefined,
+        downloadUrl: undefined,
+        errorMessage: "為了節省記憶體已釋放這個檔案；如果還需要，請對方重新傳送。"
+      });
+    }
   }
 
   private ensureChannelReady(): void {
@@ -325,9 +513,3 @@ export class DataChannelProtocol {
     );
   }
 }
-
-
-
-
-
-
