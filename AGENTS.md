@@ -61,6 +61,9 @@ npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
 - `SignalingClient` 對每則訊息 `void onMessage()`，處理函式之間沒有排隊；不要假設上一則訊息的 async 處理已經完成。
 - 部分檔案有 UTF-8 BOM，維持原樣即可。
 - 修改 `NEXT_PUBLIC_SIGNALING_URL` 後要重新 build，它在建置時寫入 bundle。
+- **部署**：前端在 Vercel（CLI 手動部署，沒有連 GitHub），signaling 在 Cloudflare Workers。Vercel 指令一定要在**專案根目錄**執行；Vercel 專案的 Root Directory 是 `apps/web`、Install Command 是 `cd ../.. && npm install`，改掉會讓 build 找不到 `@airbridge/shared`。完整步驟與遇過的問題見 `docs/DEVELOPMENT.md` 第 7 節。
+- **部署是對外動作**：執行 `wrangler deploy` 或 `vercel deploy --prod` 前要先取得使用者同意。登入（`wrangler login`、`vercel login`）需要使用者在瀏覽器授權。
+- signaling 協定改版時，前端和 signaling 要一起部署，否則線上舊前端會連不上。
 
 ## 完成一項修改前的檢查
 

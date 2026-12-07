@@ -96,8 +96,8 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 **正式部署可行性**
 
-- Signaling：設定齊全，`--dry-run` 打包成功；舊版已部署在 Cloudflare Workers 並可連線。缺 Origin 檢查與 rate limit。
-- 前端：舊版已部署在 Vercel，但 Vercel 專案設定（Root Directory、Git 連結、環境變數）沒有記錄，需要到後台確認。
+- Signaling：已部署在 Cloudflare Workers（2026-12-07 更新為本分支版本）。缺 Origin 檢查與 rate limit。
+- 前端：已部署在 Vercel（2026-12-07 更新為本分支版本），用 CLI 手動部署，步驟記在 `docs/DEVELOPMENT.md`。
 - 整體：P0 bug 修完前不適合公開。
 
 ---
@@ -233,7 +233,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-7 前端部署設定
 
-- **目前狀態**：部分實現。舊版已部署在 Vercel（`https://airbridge-jade.vercel.app`），但部署方式與專案設定沒有記錄。
+- **目前狀態**：大致完成。前端用 Vercel CLI 手動部署，步驟與專案設定已記錄在 `docs/DEVELOPMENT.md`；尚未連結 GitHub 自動部署。
 - **修改原因**：忘記怎麼部署就無法穩定地更新線上版本。
 - **預期收益**：可重現的部署流程，每次修改都能在真實裝置上驗證。
 - **主要模組**：Vercel 後台設定（確認後寫入 `docs/DEVELOPMENT.md`）；可另外評估 `apps/web/next.config.ts` 的 `output: "export"` 純靜態部署。

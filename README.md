@@ -82,7 +82,7 @@ The web app reads the signaling URL from `NEXT_PUBLIC_SIGNALING_URL` (default `w
 ## Deployment
 
 - **Signaling:** `cd apps/signaling`, then `npx wrangler login` and `npx wrangler deploy`. Point `NEXT_PUBLIC_SIGNALING_URL` at `wss://<your-worker>/ws`.
-- **Web app:** deployed on Vercel (https://airbridge-jade.vercel.app). The Vercel project settings are not stored in this repo; see the docs for what is known.
+- **Web app:** deployed on Vercel (https://airbridge-jade.vercel.app) with the Vercel CLI from the repo root: `npx vercel@latest deploy --prod`. The Vercel project uses Root Directory `apps/web` and installs from the repo root. Settings are listed in the docs.
 
 Details and current limitations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

@@ -137,46 +137,79 @@ npm --workspace @airbridge/web run start
 
 `apps/signaling/wrangler.toml` 已設定 Worker 名稱 `airbridge-signaling`、Durable Object binding `ROOMS` 與 migration `v1`（`new_sqlite_classes = ["RoomDurableObject"]`）。
 
+在專案根目錄執行：
+
 ```bash
-cd apps/signaling
+cd apps/signaling && npx wrangler login
 ```
 
 ```bash
-npx wrangler login
+cd apps/signaling && npx wrangler deploy
 ```
 
-```bash
-npx wrangler deploy
-```
-
-部署後把 `wss://<worker 網址>/ws` 設給前端的 `NEXT_PUBLIC_SIGNALING_URL`。
-
-> 以上流程沿用舊 README，`--dry-run` 打包已驗證。Repo 裡沒有部署紀錄，但目前線上確實有一個 Worker：`https://airbridge-signaling.dmwintercat-cloudflare.workers.dev`（2026-12-07 確認 `/health` 回傳 `{"ok": true}`）。它跑的是**舊版**（6 位英數字房號、沒有確認加入機制），`six-digit-room-code` 分支的程式還沒部署。當初實際使用的部署指令沒有留下紀錄，推測是上面的 `wrangler deploy`（未驗證）。
+- 線上網址：`https://airbridge-signaling.dmwintercat-cloudflare.workers.dev`，前端用的是 `wss://…/ws`。
+- `wrangler login` 會開瀏覽器請你授權 Cloudflare；登入狀態會保留，下次通常不用再登入。
+- ✅ 2026-12-07 用上面的指令把 `six-digit-room-code` 分支部署上線（Version ID `acbc0ca3-…`），並對線上 Worker 跑了 20 項 signaling 檢查，全部符合預期。
+- 注意：signaling 協定改版時，舊版前端會連不上新版 Worker，前端要一起重新部署。
 
 ### 7.2 前端（Vercel）
 
-前端目前部署在 **Vercel**：`https://airbridge-jade.vercel.app`。
+前端部署在 **Vercel**：`https://airbridge-jade.vercel.app`（Vercel 專案名稱 `airbridge`）。部署方式是**用 Vercel CLI 手動上傳**，沒有連結 GitHub，所以 push 或合併到 `main` **不會**自動部署。
 
-2026-12-07 從外部確認到的事實：
+**部署指令（一定要在專案根目錄執行，不要在 `apps/web` 裡）：**
 
-- 回應 header 為 `server: Vercel`，首頁是預先渲染的靜態頁。
-- 前端 bundle 裡寫入的 signaling 網址是 `wss://airbridge-signaling.dmwintercat-cloudflare.workers.dev/ws`，也就是 7.1 的 Worker。
-- 線上跑的是**舊版**前端，`six-digit-room-code` 分支還沒部署。
+```bash
+npx vercel@latest login
+```
 
-**不知道的事（需要登入 Vercel 後台確認）：**
+```bash
+npx vercel@latest link --yes --project airbridge
+```
 
-- 部署方式：專案擁有者表示當初是**手動用指令上傳**（應為 Vercel CLI），這與 GitHub 上沒有任何 deployment / check 紀錄相符。但本機目前沒有 `.vercel` 資料夾也沒有安裝 Vercel CLI，實際使用的指令與參數沒有留下紀錄。
-- Vercel 專案的 Root Directory 設定（monorepo 的前端在 `apps/web`）。
-- 有沒有連結 GitHub、哪個 branch 會觸發自動部署。**如果有連結 `main`，合併到 `main` 就會直接上線。**
-- `NEXT_PUBLIC_SIGNALING_URL` 是設在 Vercel 的 Environment Variables 還是其他地方。
+```bash
+npx vercel@latest deploy --prod --yes
+```
 
-在 Vercel 後台的專案頁 → Settings（General、Git、Environment Variables）可以查到以上資訊，確認後請更新本節。
+- `login` 會給一個網址和代碼，在瀏覽器授權。`link` 只需要第一次做，會在根目錄產生 `.vercel/` 與 `.env.local`（內含 `VERCEL_OIDC_TOKEN`），兩者都已被 `.gitignore` 忽略，不要 commit。
+- 為什麼要從根目錄上傳：前端 import `@airbridge/shared`（在 `packages/shared`），只上傳 `apps/web` 會找不到這個套件。
 
-注意：`NEXT_PUBLIC_SIGNALING_URL` 在建置時寫入 bundle，改了以後要在 Vercel 重新部署（Redeploy）才會生效。
+**Vercel 專案設定（2026-12-07 用 CLI 確認 / 修改）：**
+
+| 設定 | 值 | 說明 |
+| --- | --- | --- |
+| Root Directory | `apps/web` | 2026-12-07 從 `.` 改成 `apps/web` |
+| Install Command | `cd ../.. && npm install` | 2026-12-07 修改。在根目錄安裝才會建立 `@airbridge/shared` 的 workspace 連結；用預設的 `npm install` 會 build 失敗（`Can't resolve '@airbridge/shared'`） |
+| Build Command | `npm run build` | 在 `apps/web` 執行 `next build` |
+| Framework | Next.js | |
+| Node.js | 24.x | |
+| Git | 未連結 | |
+| `NEXT_PUBLIC_SIGNALING_URL` | 已設在 Environment Variables（Development / Preview / Production） | 2026-03 設定；值已加密，從線上 bundle 確認是 `wss://airbridge-signaling.dmwintercat-cloudflare.workers.dev/ws` |
+
+`NEXT_PUBLIC_SIGNALING_URL` 在建置時寫入 bundle，改了以後要重新部署才會生效。
+
+✅ 2026-12-07 部署 `six-digit-room-code` 分支（commit `88cac2e`）到正式網址，並用兩個瀏覽器分頁在線上網站驗證：建立房間 → 加入 → 允許 → 「P2P 已連線」→ 文字傳送成功。檔案傳輸、手機、跨網路在線上**未驗證**。
 
 另一種做法（未採用、未驗證）：在 `next.config.ts` 加上 `output: "export"` 改成純靜態網站，放到任何靜態主機。這需要修改設定，屬於 Roadmap 項目。
 
-### 7.3 目前的部署限制
+### 7.3 部署疑難排解（2026-12-07 實際遇到的問題）
+
+| 問題 | 原因 | 解決方法 |
+| --- | --- | --- |
+| `wrangler whoami` 顯示 `You are not authenticated` | Cloudflare 登入已過期 | 執行 `npx wrangler login`，在瀏覽器按 Allow |
+| Vercel build 失敗：`Module not found: Can't resolve '@airbridge/shared'` | 新版前端改成 import `packages/shared`，但 Vercel 預設只在 Root Directory（`apps/web`）裡 `npm install`，沒有建立 workspace 連結 | Install Command 改成 `cd ../.. && npm install`：`npx vercel@latest project update airbridge --install-command "cd ../.. && npm install"` |
+| 舊版 Vercel 設定 Root Directory 是 `.` | 舊版是在 `apps/web` 裡上傳，且當時 shared 程式碼有一份複製在 `apps/web/lib/shared.ts` | 改成從專案根目錄上傳，Root Directory 設 `apps/web`：`npx vercel@latest project update airbridge --root-directory apps/web` |
+| `vercel link` 自動在根目錄 `.gitignore` 加上 `.env*` | Vercel CLI 的預設行為 | `.gitignore` 原本就忽略 `.env`、`.env.local`、`.env.*.local`，所以把這行還原（`git checkout -- .gitignore`）。之後若再出現同樣修改，確認 `.env.local` 仍被忽略後還原即可 |
+| `vercel env add NEXT_PUBLIC_SIGNALING_URL` 回報已存在 | 這個變數 2026-03 就設在所有 Environment | 不需要再設。要改值先 `vercel env remove` 再 `vercel env add`，然後重新部署 |
+| 只部署 signaling 後，線上舊版前端連不上 | signaling 協定改版（6 位數字房號、確認加入），舊前端不相容 | 前端與 signaling 一起重新部署。目前網站沒有其他使用者，專案擁有者接受直接覆蓋正式環境、不另外建測試環境 |
+| 第一次執行 `npx vercel@latest` 卡很久沒有輸出 | npx 正在下載 Vercel CLI | 等它下載完成，之後會出現登入網址與代碼 |
+| 線上 console 出現 `Minified React error #418` | 已知的 hydration mismatch（ROADMAP P0-4） | 不影響使用，等修 P0-4 |
+
+驗證部署是否成功的方法：
+
+- Signaling：`curl https://airbridge-signaling.dmwintercat-cloudflare.workers.dev/health` 應回傳 `{"ok": true}`；`/ws?roomCode=ABC123` 應回 400（新版只接受 6 位數字），`/ws?roomCode=123456` 不帶 WebSocket upgrade 應回 426。注意查詢參數名稱是 `roomCode`。
+- 前端：打開正式網址，首頁應有「6 位數字房號」與「裝置代號」相關文字；用兩個分頁走一次建立 → 加入 → 允許 → 傳文字。
+
+### 7.4 目前的部署限制
 
 - 沒有 TURN：跨網路、行動網路、企業 / 校園網路可能連不上。
 - Signaling 沒有 Origin 檢查與 rate limit，部署後任何網站都可以使用你的 Worker。
