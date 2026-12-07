@@ -144,7 +144,7 @@ AirBridge 是一個在瀏覽器裡運作的點對點（P2P）傳輸工具，目�
 - 已部署：前端在 Vercel（`https://airbridge-jade.vercel.app`），signaling 在 Cloudflare Workers。2026-12-07 部署了 `six-digit-room-code` 分支，線上驗證到文字傳送；部署步驟與設定見 [DEVELOPMENT.md](DEVELOPMENT.md) 第 7 節。
 - 沒有 TURN，跨網路成功率無法保證。
 
-在修完 [ROADMAP.md](ROADMAP.md) 的 P0 項目、補上基本測試與跨裝置驗證之前，不建議公開給一般使用者使用。
+目標是公開給其他人使用。公開前要完成的工作列在 [ROADMAP.md](ROADMAP.md) 的「四、公開上線計畫」。
 
 ## 相關文件
 
