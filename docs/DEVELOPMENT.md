@@ -11,7 +11,7 @@
 | npm | 支援 workspaces 的版本（npm 7+）；實際驗證為 11.11.0 | 專案使用 `package-lock.json`，請用 npm，不要混用 pnpm / yarn |
 | Cloudflare 帳號 | 只有部署 signaling 時需要 | 本地開發用 `wrangler dev` 不需要登入 |
 | Wrangler | 已列在 `apps/signaling` 的 devDependencies，`npm install` 會安裝 | 不需要另外全域安裝 |
-| 瀏覽器 | 支援 WebRTC DataChannel 的現代瀏覽器 | 只在 Chromium 系瀏覽器驗證過 |
+| 瀏覽器 | 支援 WebRTC DataChannel 的現代瀏覽器 | 驗證過 Chromium 系桌面瀏覽器；iOS Safari 由使用者實測回報可用 |
 
 ## 2. 安裝
 

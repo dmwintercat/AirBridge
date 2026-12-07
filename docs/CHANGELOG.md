@@ -17,6 +17,7 @@
 - Signaling 以 `wrangler deploy` 更新為本分支版本；前端以 Vercel CLI 部署到 `https://airbridge-jade.vercel.app`。
 - Vercel 專案設定改為 Root Directory `apps/web`、Install Command `cd ../.. && npm install`（原本的設定無法 build 新版）。
 - `docs/DEVELOPMENT.md` 記錄部署步驟與 Vercel 設定。
+- 專案擁有者在正式網址實測：手機行動網路 ↔ 電腦 Wi-Fi、iPhone Safari 可用；同一個 Wi-Fi 未測試。
 
 ### 2026-12-06 — `3c8f112` Ignore TypeScript build info files
 

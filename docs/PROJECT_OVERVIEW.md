@@ -74,7 +74,7 @@ AirBridge 是一個在瀏覽器裡運作的點對點（P2P）傳輸工具，目�
 | Signaling 以「連線本身」判斷寄件者，不信任訊息裡的 `fromPeerId` | ✅ | 偽造 `fromPeerId` 會收到 `forbidden` |
 | 未通過確認的連線不能轉送 signal | ✅ | |
 | WebRTC 連線建立（只由建立者送 offer，避免 glare） | ✅ | 同機兩分頁驗證 |
-| STUN（Google 公開 STUN） | 🟡 | 同機測試不需要 NAT 穿透，跨網路未驗證 |
+| STUN（Google 公開 STUN） | ✅ | 2026-12-07 使用者實測：手機行動網路 ↔ 電腦 Wi-Fi 可以連線；更嚴格的網路環境未驗證 |
 | TURN | ⬜ | 嚴格 NAT / 對稱 NAT 下可能無法連線 |
 | ICE restart / 自動重連 | ⬜ | |
 | 連線狀態顯示 | 🟠 | ICE 連上、但 DataChannel 尚未開啟時就顯示「P2P 已連線」並開放傳送（見 ROADMAP P0-2） |
@@ -123,10 +123,15 @@ AirBridge 是一個在瀏覽器裡運作的點對點（P2P）傳輸工具，目�
 
 | 項目 | 狀態 |
 | --- | --- |
-| Chromium 系桌面瀏覽器 | ✅（同機兩分頁） |
-| Safari（macOS / iOS）、Firefox、Android Chrome | 🟡 未驗證 |
-| 跨裝置、跨網路 | 🟡 未驗證 |
-| 區網手機測試 | 🟡 未驗證；`wrangler dev` 預設只聽 localhost，詳見 [DEVELOPMENT.md](DEVELOPMENT.md) |
+| Chromium 系桌面瀏覽器 | ✅（同機兩分頁，本機與正式網址都測過） |
+| iOS Safari | ✅ 使用者實測回報可用（細節見下方） |
+| macOS Safari、Firefox、Android Chrome | 🟡 未驗證 |
+| 手機（行動網路）↔ 電腦（Wi-Fi） | ✅ 使用者實測回報可連線 |
+| 手機與電腦在同一個 Wi-Fi | 🟡 未測試 |
+| 企業 / 校園網路、對稱 NAT | 🟡 未驗證（沒有 TURN，風險最高） |
+| 本機開發時用手機連區網 | 🟡 未驗證；`wrangler dev` 預設只聽 localhost，詳見 [DEVELOPMENT.md](DEVELOPMENT.md) |
+
+2026-12-07 專案擁有者在正式網址手動實測回報：手機用行動網路、電腦用 Wi-Fi 可以連線；iPhone Safari 可以使用。測試的手機型號、iOS 版本、電腦端瀏覽器、傳了哪些內容（文字 / 圖片 / 檔案大小）沒有記錄。
 
 ## 5. 成熟度評估
 

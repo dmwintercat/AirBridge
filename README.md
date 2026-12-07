@@ -4,7 +4,7 @@ Send text, images and small files between two devices straight from the browser.
 
 AirBridge pairs two browsers with a 6-digit room code and then moves everything over a direct WebRTC DataChannel. A tiny Cloudflare Worker only helps the two sides find each other.
 
-> **Status: early MVP.** The core flow works locally, but there are known bugs and it has only been tested in a Chromium browser on one machine. See [docs/ROADMAP.md](docs/ROADMAP.md) before using it for anything real.
+> **Status: early MVP.** The core flow works and is deployed. It has been tested in a desktop Chromium browser and, per a manual test by the owner, between an iPhone (Safari, cellular) and a computer (Wi-Fi). There are known bugs. See [docs/ROADMAP.md](docs/ROADMAP.md) before using it for anything real.
 >
 > The app UI is currently in Traditional Chinese.
 
