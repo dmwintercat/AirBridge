@@ -198,7 +198,17 @@ sequenceDiagram
 | 兩人都在 | 最後活動後 15 分鐘 | `ROOM_IDLE_TTL_MS` |
 | 待確認的加入請求 | 60 秒 | `JOIN_REQUEST_TIMEOUT_MS` |
 
-到期時 `alarm()` 呼叫 `closeRoom("room-expired")`。前端若已是 `webrtc-connected`，會忽略 `room-expired` 與 signaling 斷線，P2P 傳輸不受影響。
+到期時 `alarm()` 呼叫 `closeRoom("room-expired")`。
+
+### 5.5 有人離開時
+
+| 誰離開 | Signaling 的處理 | 前端的處理 |
+| --- | --- | --- |
+| 待確認的加入者 | 清掉待確認請求，通知建立者 `join:cancelled` | 建立者收起確認提示，繼續等待 |
+| 已加入的加入者 | 從房間移除，通知建立者 `peer:left`；房間保留 | 建立者丟掉舊的 `RTCPeerConnection`，回到「等待另一台裝置」，同一台或另一台裝置可以重新加入 |
+| 建立者 | **關閉整個房間**（`closeRoom("room-closed")`）：已加入者與待確認者都收到 `room-closed` 並被斷線（2026-12-07 起，ROADMAP P0-3） | 加入者若還沒 P2P 連線，直接回到初始畫面並顯示「建立房間的裝置已離開」；若已 P2P 連線，先保留 P2P，等 P2P 也斷掉時再回到初始畫面 |
+
+前端若已是 `webrtc-connected`，會忽略 `room-expired`、`room-closed` 與 signaling 斷線，P2P 傳輸不受影響。之後 P2P 也中斷、而 signaling 已經不在時，這個房間無法再配對，前端會自動回到初始畫面並提示使用者重新建立或加入。
 
 ## 6. WebRTC 連線建立流程
 
@@ -237,12 +247,12 @@ sequenceDiagram
 
 ### 處理順序的注意事項
 
-- `SignalingClient` 收到訊息後以 `void onMessage(message)` 呼叫非同步處理函式，**訊息之間沒有排隊**。offer / answer 之後緊接著到達的 ICE candidate，是靠瀏覽器 `RTCPeerConnection` 內部的 operations chain 依序執行，才不會在 remote description 設好之前執行 `addIceCandidate`。
-- 若 `connection` 為 `null`（例如剛被 `resetPeerState()`），收到的 ICE candidate 會被直接丟棄，沒有暫存佇列。
-- `handleOffer` / `handleAnswer` / `addIceCandidate` 的例外沒有被捕捉，失敗時畫面會停在「WebRTC 建立中」。
-- 沒有 ICE restart；`iceConnectionState` 變成 `disconnected` 就直接視為失敗。
-
-這些都列在 [ROADMAP.md](ROADMAP.md)。
+- `SignalingClient` 把收到的訊息排進佇列，**上一則的 async 處理完成後才處理下一則**；處理函式丟出的錯誤會被接住並交給 `onError`，不會讓後面的訊息卡住。
+- remote description 還沒設定好之前收到的 ICE candidate，先暫存在 `AirBridgePeer.pendingRemoteCandidates`，`setRemoteDescription` 之後再一次加入。
+- 每次配對（建立者收到 `peer:joined`、加入者收到 `signal:offer`）都建立**全新的** `RTCPeerConnection`，舊連線先關閉。
+- 舊連線、舊 DataChannel 晚到的事件，以及來自舊配對對象（`fromPeerId` 不是目前的 `remotePeerId`）的 answer / candidate 都會被忽略。
+- `handlePeerJoined` / `handleOffer` / `handleAnswer` 失敗時，畫面進入 `webrtc-failed` 並顯示錯誤；單一 ICE candidate 加入失敗只顯示錯誤，不直接判定失敗。
+- 沒有 ICE restart；`iceConnectionState` 變成 `disconnected` 就直接視為失敗（ROADMAP P1-9）。
 
 ## 7. 前端連線狀態
 
@@ -255,15 +265,16 @@ stateDiagram-v2
   signaling_connecting --> signaling_ready: WebSocket open
   signaling_ready --> peer_waiting: 建房成功 / 等待確認 / 已被允許
   peer_waiting --> webrtc_connecting: 對方加入（建立者）/ 收到 offer（加入者）
-  webrtc_connecting --> webrtc_connected: DataChannel open 或 ICE connected
+  webrtc_connecting --> webrtc_connected: DataChannel open
   webrtc_connecting --> webrtc_failed: connectionState failed
   webrtc_connected --> webrtc_failed: ICE disconnected/failed、DataChannel close
   webrtc_connected --> peer_waiting: 對方離開
   peer_waiting --> idle: 致命的房間錯誤、signaling 斷線
+  webrtc_failed --> idle: P2P 中斷且 signaling 已關閉
   webrtc_failed --> signaling_connecting: 使用者重新建立 / 加入
 ```
 
-> 注意：目前 `ICE connected` 也會把狀態設為 `webrtc-connected`，但此時 DataChannel 可能還沒開啟（已確認 bug，ROADMAP P0-2）。
+「已連線、可以傳送」（`webrtc-connected`）**只**由 DataChannel 的 `open` 事件決定。ICE `connected` 只代表網路路徑接通，此時若 DataChannel 還沒開，狀態維持 `webrtc-connecting`；短暫中斷後 ICE 恢復且 DataChannel 仍開著，則回到 `webrtc-connected`。
 
 ## 8. 資料傳輸協定（DataChannel）
 
@@ -301,7 +312,7 @@ flowchart TD
   wait -- 是 --> block["等 bufferedamountlow 事件<br/>或每 60ms 輪詢 ≤ 256KB"]
   block --> send
   wait -- 否 --> send["channel.send(36B 標頭 + chunk)"]
-  send --> progress["更新進度；最後一塊時標示 completed"]
+  send --> progress["更新進度；最後一塊時標示 completed<br/>（中途斷線或對方拒收則標示 failed）"]
   progress --> loop
   loop -- 否 --> done["送 file-complete"]
 ```
@@ -317,16 +328,22 @@ flowchart TD
 
 ### 8.4 接收
 
-1. 收到 `file-meta`：在 `incomingTransfers` 建立紀錄，列表新增一筆 `receiving`。
-2. 收到 chunk：依標頭的 `transferId` 找到紀錄，把內容 push 進 `chunks` 陣列，更新進度。
-3. 收到 `file-complete`：把所有 chunk 組成 `Blob`，用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽）。
+1. 收到控制訊息：先檢查 JSON 格式與各欄位型別，不正確就忽略並顯示錯誤。
+2. 收到 `file-meta`：檢查 `size` 介於 0 與 `MAX_FILE_SIZE_BYTES` 之間、`transferId` 沒有重複、同時接收中的檔案不超過 4 個；通過才在 `incomingTransfers` 建立紀錄，否則列表顯示失敗並回送 `transfer-error`。
+3. 收到 chunk：依標頭的 `transferId` 找到紀錄，累計大小若會超過 `file-meta` 宣告的 `size`，就停止接收並回送 `transfer-error`；否則 push 進 `chunks` 陣列並更新進度。
+4. 收到 `file-complete`：實際收到的位元組數必須**剛好等於** `size`，否則標示失敗；通過才把所有 chunk 組成 `Blob`，用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽）。
+
+傳送端收到對方的 `transfer-error` 時，會停止還在進行的傳送迴圈。傳送迴圈也會檢查 DataChannel 是否還是同一條且為 open，中途斷線時把該項目標為失敗，而不是誤標為完成。
+
+Object URL 的釋放：
+
+- 接收檔案的 Object URL 總量超過 100 MiB（`MAX_RETAINED_RECEIVED_BYTES`，只在前端）時，從最舊的檔案開始 `revokeObjectURL()`，列表上註明「已釋放，請對方重新傳送」。至少保留最新的一個。
+- 頁面卸載時全部釋放。
 
 限制：
 
 - 整個檔案在接收端記憶體中保存兩份（chunk 陣列複製後再組成 Blob），傳送端用 `file.slice()` 逐塊讀取。
-- 接收端不檢查 `size` 上限，也不比對實際收到的位元組數是否等於 `size`。
-- Object URL 從未 `revokeObjectURL()`。
-- 沒有 ACK：傳送端在最後一塊放入緩衝區時就標示 completed。
+- 沒有 ACK：傳送端在最後一塊放入緩衝區時就標示 completed（ROADMAP P1-3）。
 
 ## 9. 關鍵技術選擇與取捨
 

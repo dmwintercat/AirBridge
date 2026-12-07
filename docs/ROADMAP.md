@@ -19,15 +19,15 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 | # | 問題 | 證據 | 影響 |
 | --- | --- | --- | --- |
-| B1 | 加入者離開後，新裝置重新加入同一房間時配對失敗。`peer:left` 沒有重置建立者的 `RTCPeerConnection`，`handlePeerJoined()` 沿用舊連線與舊 DataChannel 重新 offer | 實測：建立者停在「WebRTC 建立中」並出現「DataChannel 發生錯誤」 | 加入者重新整理頁面後就無法再連上，只能整個重建房間 |
-| B2 | ICE 連上（`iceConnectionState = connected`）時就把狀態設為 `webrtc-connected` 並開放傳送，但 DataChannel 可能還沒開啟，或根本開不起來 | 實測：B1 情境中加入者顯示「P2P 已連線」、傳送框可用，實際上無法傳輸 | 使用者以為可以傳，按下後只得到錯誤 |
-| B3 | 建立者離開後，加入者留在 Durable Object 的 `sessions` 中，畫面卡在「等待另一台裝置」，直到房間逾時（最長 15 分鐘）。若此時剛好有人用同一房號建立房間，會與殘留的加入者共處一房，之後所有加入者都會收到 `room-full` | 實測（Node 腳本） | 加入者沒有明確的失敗提示；房號碰撞時會產生錯亂的房間 |
-| B4 | SSR hydration mismatch：`useState(() => createPeerId())` 在伺服器與瀏覽器各產生一次隨機 ID，「裝置代號」與「Peer ID」文字不一致 | 實測：每次載入 console 都有 `Hydration failed` 錯誤 | React 會丟掉伺服器 HTML 重新渲染；開發時 console 有錯誤，也可能掩蓋其他問題 |
+| B1（✅ 2026-12-07 已修正，P0-1） | 加入者離開後，新裝置重新加入同一房間時配對失敗。`peer:left` 沒有重置建立者的 `RTCPeerConnection`，`handlePeerJoined()` 沿用舊連線與舊 DataChannel 重新 offer | 實測：建立者停在「WebRTC 建立中」並出現「DataChannel 發生錯誤」 | 加入者重新整理頁面後就無法再連上，只能整個重建房間 |
+| B2（✅ 2026-12-07 已修正，P0-2） | ICE 連上（`iceConnectionState = connected`）時就把狀態設為 `webrtc-connected` 並開放傳送，但 DataChannel 可能還沒開啟，或根本開不起來 | 實測：B1 情境中加入者顯示「P2P 已連線」、傳送框可用，實際上無法傳輸 | 使用者以為可以傳，按下後只得到錯誤 |
+| B3（✅ 2026-12-07 已修正，P0-3） | 建立者離開後，加入者留在 Durable Object 的 `sessions` 中，畫面卡在「等待另一台裝置」，直到房間逾時（最長 15 分鐘）。若此時剛好有人用同一房號建立房間，會與殘留的加入者共處一房，之後所有加入者都會收到 `room-full` | 實測（Node 腳本） | 加入者沒有明確的失敗提示；房號碰撞時會產生錯亂的房間 |
+| B4（✅ 2026-12-07 已修正，P0-4） | SSR hydration mismatch：`useState(() => createPeerId())` 在伺服器與瀏覽器各產生一次隨機 ID，「裝置代號」與「Peer ID」文字不一致 | 實測：每次載入 console 都有 `Hydration failed` 錯誤 | React 會丟掉伺服器 HTML 重新渲染；開發時 console 有錯誤，也可能掩蓋其他問題 |
 | B5 | `npm run lint:web` 無法執行：沒有 ESLint 設定與相依，`next lint` 會跳出互動精靈 | 實測 | 沒有任何靜態檢查 |
-| B6 | 接收端產生的 Object URL 從未 `URL.revokeObjectURL()` | 程式碼 | 長時間使用、收多個檔案時記憶體只增不減（10MB 上限下影響有限） |
+| B6（✅ 2026-12-07 已修正，P0-7） | 接收端產生的 Object URL 從未 `URL.revokeObjectURL()` | 程式碼 | 長時間使用、收多個檔案時記憶體只增不減（10MB 上限下影響有限） |
 | B7 | 傳送端在最後一塊放進緩衝區時就標示 `completed`，沒有接收端確認 | 程式碼 | 連線在緩衝區清空前中斷時，傳送端顯示成功、接收端實際失敗 |
-| B8 | `SignalingClient` 以 `void onMessage()` 呼叫非同步處理；`handleOffer` / `handleAnswer` / `addIceCandidate` 的例外沒有被捕捉 | 程式碼 | SDP 或 candidate 處理失敗時沒有錯誤提示，畫面停在「WebRTC 建立中」 |
-| B9 | 加入者離開時，建立者畫面最後顯示「連線失敗 / DataChannel 已關閉」，而不是「對方已離開」 | 實測 | 訊息誤導（DataChannel `close` 事件蓋掉 `peer:left` 的狀態） |
+| B8（✅ 2026-12-07 已修正，P0-5） | `SignalingClient` 以 `void onMessage()` 呼叫非同步處理；`handleOffer` / `handleAnswer` / `addIceCandidate` 的例外沒有被捕捉 | 程式碼 | SDP 或 candidate 處理失敗時沒有錯誤提示，畫面停在「WebRTC 建立中」 |
+| B9（✅ 2026-12-07 已修正，P0-1） | 加入者離開時，建立者畫面最後顯示「連線失敗 / DataChannel 已關閉」，而不是「對方已離開」 | 實測 | 訊息誤導（DataChannel `close` 事件蓋掉 `peer:left` 的狀態） |
 
 ### 1.2 潛在風險
 
@@ -110,7 +110,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-1 重新配對時重建 RTCPeerConnection
 
-- **目前狀態**：B1，實測確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。每次配對都建立新的 `RTCPeerConnection`；舊連線事件以 `isCurrent()` 忽略；`peer:left` 時重置連線（同時修正 B9 的錯誤訊息）。本機兩分頁驗證：加入者離開 → 新分頁加入 → 文字與 3MB 檔案（SHA-256 一致）成功。尚未部署。
 - **修改原因**：加入者重新整理或網路斷線後無法重新加入，是最常見的實際使用情境。
 - **預期收益**：同一房間可以重複配對，不用重建房間。
 - **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（`peer:left` 處理）、`apps/web/lib/webrtc/airbridge-peer.ts`（`handlePeerJoined` 前先 `resetPeerState()`）。
@@ -119,7 +119,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-2 只在 DataChannel open 時視為已連線
 
-- **目前狀態**：B2，實測確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。`webrtc-connected` 只由 DataChannel `open` 觸發；ICE 恢復時若 DataChannel 仍開著則回到已連線。原錯誤情境由 B1 觸發，修好後無法重現，此項只做程式碼檢查。尚未部署。
 - **修改原因**：ICE 連上不代表可以傳資料。
 - **預期收益**：「P2P 已連線」與「可以傳送」一致。
 - **主要模組**：`apps/web/lib/webrtc/airbridge-peer.ts`（`iceconnectionstatechange` 處理）。
@@ -128,7 +128,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-3 建立者離開時關閉房間
 
-- **目前狀態**：B3，實測確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。建立者離開時 `closeRoom("room-closed")`；前端若已 P2P 連線先保留，P2P 也斷掉時回到初始畫面。Node 腳本（24/24）與本機兩分頁驗證。尚未部署。
 - **修改原因**：沒有建立者的房間無法再核准任何人，殘留的加入者只會卡住，還可能與新房間混在一起。
 - **預期收益**：加入者立即看到「建立房間的裝置已離開」（`room-closed`，前端文案已存在）。
 - **主要模組**：`apps/signaling/src/index.ts`（`handleClose` 在建立者離開時呼叫 `closeRoom("room-closed")`）。
@@ -137,7 +137,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-4 修正 hydration mismatch
 
-- **目前狀態**：B4，實測確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。peerId 改在 `useEffect` 產生，產生前停用建立 / 加入按鈕。本機 production build 載入時 console 沒有錯誤。尚未部署。
 - **修改原因**：每次載入都有 console 錯誤，會掩蓋真正的問題。
 - **預期收益**：乾淨的 console，避免不必要的重新渲染。
 - **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（peerId 改在 `useEffect` 產生，或讓元件只在瀏覽器渲染）。
@@ -146,7 +146,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-5 非同步 signaling 處理的錯誤處理
 
-- **目前狀態**：B8，程式碼確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。`SignalingClient` 依序處理訊息並接住錯誤；協商失敗時進入 `webrtc-failed` 並顯示錯誤；新增 ICE candidate 暫存佇列；忽略舊配對對象的 answer / candidate。失敗情境只做程式碼檢查。
 - **修改原因**：SDP / ICE 失敗時使用者看不到任何訊息。
 - **預期收益**：失敗時顯示錯誤並進入 `webrtc-failed`，使用者知道要重試。
 - **主要模組**：`apps/web/lib/signaling-client.ts`、`apps/web/app/ui/airbridge-client.tsx`。可順便加入「remote description 設好前先暫存 ICE candidate」的佇列。
@@ -155,7 +155,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-6 接收端輸入驗證
 
-- **目前狀態**：程式碼確認的風險。
+- **目前狀態**：✅ 已修正（2026-12-07）。檢查 JSON 格式與欄位型別、`size` 上限、重複 `transferId`、同時接收數（4 個）、累計大小不得超過宣告值、完成時大小必須相符；拒收時回送 `transfer-error`，傳送端收到後停止傳送。只做程式碼檢查，未以惡意資料實測。
 - **修改原因**：接收端完全信任對方送來的 `size` 與資料量，JSON 解析也沒有保護。
 - **預期收益**：避免記憶體被耗盡與未處理的例外。
 - **主要模組**：`apps/web/lib/webrtc/data-channel-protocol.ts`（檢查 `size ≤ MAX_FILE_SIZE_BYTES`、`receivedBytes ≤ size`、完成時 `receivedBytes === size`、JSON `try/catch`）。
@@ -164,7 +164,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-7 釋放 Object URL
 
-- **目前狀態**：B6，程式碼確認。
+- **目前狀態**：✅ 已修正（2026-12-07）。保留的接收檔案超過 100 MiB 時從最舊的開始釋放並在列表註明；頁面卸載時全部釋放。離開房間時**不**釋放，避免使用者還沒下載就失效。未實際測試釋放情境。
 - **修改原因**：記憶體洩漏。
 - **預期收益**：長時間使用不會累積記憶體。
 - **主要模組**：`data-channel-protocol.ts`、`airbridge-client.tsx`（離開房間或卸載時 revoke）。
@@ -307,8 +307,8 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 ## 三、建議的前五項
 
-1. **P0-1 + P0-2 + P0-3**：一起修，讓「斷線 → 重新加入」流程可靠。這是目前最影響實際使用的問題。
-2. **P0-4、P0-5、P0-6、P0-7**：都是低難度的小修正，可以一次處理。
+1. **P0-1 + P0-2 + P0-3**：✅ 2026-12-07 已修正（本機驗證，尚未部署）。
+2. **P0-4、P0-5、P0-6、P0-7**：✅ 2026-12-07 已修正（本機驗證，尚未部署）。
 3. **P1-5 自動化測試**：先為 signaling 流程與 shared 函式補測試，再做後續修改。
 4. **P1-8 跨裝置驗證**：已有初步實測結果（iPhone Safari、行動網路 ↔ Wi-Fi 可用），剩下 Android、Firefox 與 iOS 下載大檔案要補測。
 5. **P1-1 + P1-2 Signaling 防護**：公開部署前必須完成。

@@ -4,6 +4,19 @@
 
 ## [未發布] — `six-digit-room-code` 分支
 
+### 2026-12-07 — 修正 ROADMAP P0-1～P0-7
+
+- **P0-1 重新配對**：每次配對都建立新的 `RTCPeerConnection`；對方離開時丟掉舊連線。加入者離開後，同一台或另一台裝置可以重新加入。
+- **P0-2 連線狀態**：只有 DataChannel 開啟才顯示「P2P 已連線」。
+- **P0-3 建立者離開**：signaling 關閉整個房間，加入者收到 `room-closed`，不再卡在等待畫面。
+- **P0-4 hydration**：peerId 改在瀏覽器端產生。
+- **P0-5 協商錯誤**：signaling 訊息依序處理並接住錯誤；協商失敗會顯示錯誤；新增 ICE candidate 暫存。
+- **P0-6 接收端驗證**：檢查訊息格式、檔案大小與實際收到的位元組數；拒收時通知傳送端停止。
+- **P0-7 Object URL**：接收檔案超過 100 MiB 時從最舊的開始釋放。
+- 修正 B9：對方離開時建立者顯示「對方已離開房間」而不是「DataChannel 已關閉」。
+- 傳送中斷線時不再把沒送完的檔案標成完成。
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；signaling Node 腳本 24/24；本機兩分頁實測重新配對、建立者離開、3MB 檔案。**尚未部署到正式環境。**
+
 ### 2026-12-06 — 文件整理（`docs` commit）
 
 - 改寫 `README.md` 為英文的專案介紹。

@@ -56,9 +56,11 @@ npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
 
 - `@airbridge/shared` 以 TS 原始碼共用，前端靠 `next.config.ts` 的 `transpilePackages`，兩個 app 的 `package.json` 都沒有宣告這個相依。移動或改名 shared 套件時要一起處理。
 - `apps/web/tsconfig.json` 沒有 extend `tsconfig.base.json`；signaling 有。
-- `peerId` 在 `useState` 初始化時產生，會造成 SSR hydration mismatch（ROADMAP P0-4）。
-- 加入者離開後重新配對會失敗、ICE 連上就被當成已連線、建立者離開後加入者卡住（ROADMAP P0-1～P0-3）。改連線流程時優先處理這些。
-- `SignalingClient` 對每則訊息 `void onMessage()`，處理函式之間沒有排隊；不要假設上一則訊息的 async 處理已經完成。
+- `peerId` 在 `useEffect` 裡產生（避免 hydration mismatch），第一次 render 時是空字串；用到 `peerId` 的地方要能處理空值。
+- 每次配對都建立新的 `RTCPeerConnection`；`AirBridgePeer` 用 `isCurrent()` 忽略舊連線晚到的事件。改連線流程時不要拿掉這些檢查。
+- 「可以傳送」只看 DataChannel `open`，不要再用 ICE `connected` 判斷。
+- `SignalingClient` 會把訊息排隊依序處理；處理函式可以 `await`，但不要在裡面等待另一則 signaling 訊息，否則會卡住佇列。
+- 建立者離開時 signaling 會關閉整個房間（`room-closed`）。
 - 部分檔案有 UTF-8 BOM，維持原樣即可。
 - 修改 `NEXT_PUBLIC_SIGNALING_URL` 後要重新 build，它在建置時寫入 bundle。
 - **部署**：前端在 Vercel（CLI 手動部署，沒有連 GitHub），signaling 在 Cloudflare Workers。Vercel 指令一定要在**專案根目錄**執行；Vercel 專案的 Root Directory 是 `apps/web`、Install Command 是 `cd ../.. && npm install`，改掉會讓 build 找不到 `@airbridge/shared`。完整步驟與遇過的問題見 `docs/DEVELOPMENT.md` 第 7 節。

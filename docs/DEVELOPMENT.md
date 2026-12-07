@@ -114,8 +114,11 @@ npm run build:signaling
 - [ ] 傳一個數 MB 的檔案，對方下載後內容一致
 - [ ] 拒絕加入請求，加入者看到「對方拒絕了你的加入請求」
 - [ ] 第三個分頁加入同一房號，收到「這個房間已經有兩台裝置了」
-- [ ] 加入者重新整理頁面後再次加入（目前已知會失敗，見 ROADMAP P0-1）
-- [ ] 瀏覽器 console 沒有新的錯誤（目前已知有 hydration mismatch，見 ROADMAP P0-4）
+- [ ] 加入者關閉或重新整理頁面後，建立者顯示「對方已離開房間」，同一台或另一台裝置再次加入並能傳送
+- [ ] 建立者關閉頁面後，加入者回到初始畫面並看到「建立房間的裝置已離開」或「房間也已關閉」的提示
+- [ ] 瀏覽器 console 沒有錯誤
+
+本機測試正式 build 時注意：`npm run build:web` 會讀 `apps/web/.env.local`，裡面如果是正式的 signaling 網址，本機測試就會連到正式環境。要連本機 signaling，build 時加上 `NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:8787/ws`。另外 `next start` 的程序名稱是 `next-server`，停止時要確認舊的伺服器真的關掉了（例如 `lsof -nP -iTCP:3000 -sTCP:LISTEN`），否則會繼續提供舊的 build。
 
 ## 6. 建置
 
@@ -202,7 +205,7 @@ npx vercel@latest deploy --prod --yes
 | `vercel env add NEXT_PUBLIC_SIGNALING_URL` 回報已存在 | 這個變數 2026-03 就設在所有 Environment | 不需要再設。要改值先 `vercel env remove` 再 `vercel env add`，然後重新部署 |
 | 只部署 signaling 後，線上舊版前端連不上 | signaling 協定改版（6 位數字房號、確認加入），舊前端不相容 | 前端與 signaling 一起重新部署。目前網站沒有其他使用者，專案擁有者接受直接覆蓋正式環境、不另外建測試環境 |
 | 第一次執行 `npx vercel@latest` 卡很久沒有輸出 | npx 正在下載 Vercel CLI | 等它下載完成，之後會出現登入網址與代碼 |
-| 線上 console 出現 `Minified React error #418` | 已知的 hydration mismatch（ROADMAP P0-4） | 不影響使用，等修 P0-4 |
+| 線上 console 出現 `Minified React error #418` | hydration mismatch（ROADMAP P0-4） | 2026-12-07 已在程式碼修正，部署新版後應該消失 |
 
 驗證部署是否成功的方法：
 
