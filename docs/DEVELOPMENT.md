@@ -151,14 +151,30 @@ npx wrangler deploy
 
 部署後把 `wss://<worker 網址>/ws` 設給前端的 `NEXT_PUBLIC_SIGNALING_URL`。
 
-> 以上流程沿用舊 README，`--dry-run` 打包已驗證，實際部署**未驗證**，repo 裡也沒有部署紀錄。
+> 以上流程沿用舊 README，`--dry-run` 打包已驗證。Repo 裡沒有部署紀錄，但目前線上確實有一個 Worker：`https://airbridge-signaling.dmwintercat-cloudflare.workers.dev`（2026-12-07 確認 `/health` 回傳 `{"ok": true}`）。它跑的是**舊版**（6 位英數字房號、沒有確認加入機制），`six-digit-room-code` 分支的程式還沒部署。當初實際使用的部署指令沒有留下紀錄，推測是上面的 `wrangler deploy`（未驗證）。
 
-### 7.2 前端
+### 7.2 前端（Vercel）
 
-**目前沒有部署設定。** Repo 裡沒有 Vercel / Cloudflare Pages / Docker 等設定檔（`.gitignore` 有 `.vercel`，但沒有其他跡象）。可行做法（都未驗證）：
+前端目前部署在 **Vercel**：`https://airbridge-jade.vercel.app`。
 
-- 部署到支援 Next.js 的平台（例如 Vercel），在平台上設定 `NEXT_PUBLIC_SIGNALING_URL`。
-- 或在 `next.config.ts` 加上 `output: "export"` 改成純靜態網站，放到任何靜態主機。這需要修改設定，屬於 Roadmap 項目。
+2026-12-07 從外部確認到的事實：
+
+- 回應 header 為 `server: Vercel`，首頁是預先渲染的靜態頁。
+- 前端 bundle 裡寫入的 signaling 網址是 `wss://airbridge-signaling.dmwintercat-cloudflare.workers.dev/ws`，也就是 7.1 的 Worker。
+- 線上跑的是**舊版**前端，`six-digit-room-code` 分支還沒部署。
+
+**不知道的事（需要登入 Vercel 後台確認）：**
+
+- 部署方式：專案擁有者表示當初是**手動用指令上傳**（應為 Vercel CLI），這與 GitHub 上沒有任何 deployment / check 紀錄相符。但本機目前沒有 `.vercel` 資料夾也沒有安裝 Vercel CLI，實際使用的指令與參數沒有留下紀錄。
+- Vercel 專案的 Root Directory 設定（monorepo 的前端在 `apps/web`）。
+- 有沒有連結 GitHub、哪個 branch 會觸發自動部署。**如果有連結 `main`，合併到 `main` 就會直接上線。**
+- `NEXT_PUBLIC_SIGNALING_URL` 是設在 Vercel 的 Environment Variables 還是其他地方。
+
+在 Vercel 後台的專案頁 → Settings（General、Git、Environment Variables）可以查到以上資訊，確認後請更新本節。
+
+注意：`NEXT_PUBLIC_SIGNALING_URL` 在建置時寫入 bundle，改了以後要在 Vercel 重新部署（Redeploy）才會生效。
+
+另一種做法（未採用、未驗證）：在 `next.config.ts` 加上 `output: "export"` 改成純靜態網站，放到任何靜態主機。這需要修改設定，屬於 Roadmap 項目。
 
 ### 7.3 目前的部署限制
 

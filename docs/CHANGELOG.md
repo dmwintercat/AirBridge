@@ -10,6 +10,7 @@
 - 新增 `AGENTS.md`（AI coding agent 開發指引）。
 - 新增 `docs/PROJECT_OVERVIEW.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/ROADMAP.md`、`docs/CHANGELOG.md`。
 - 原 README 中的中文傳輸協定與部署說明移到 `docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`。
+- 2026-12-07：補充目前的線上部署（前端 Vercel、signaling Cloudflare Workers，皆為舊版），以及尚待確認的 Vercel 設定。
 
 ### 2026-12-06 — `3c8f112` Ignore TypeScript build info files
 
