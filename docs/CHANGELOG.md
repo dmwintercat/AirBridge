@@ -15,7 +15,8 @@
 - **P0-7 Object URL**：接收檔案超過 100 MiB 時從最舊的開始釋放。
 - 修正 B9：對方離開時建立者顯示「對方已離開房間」而不是「DataChannel 已關閉」。
 - 傳送中斷線時不再把沒送完的檔案標成完成。
-- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；signaling Node 腳本 24/24；本機兩分頁實測重新配對、建立者離開、3MB 檔案。**尚未部署到正式環境。**
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；signaling Node 腳本 24/24；本機兩分頁實測重新配對、建立者離開、3MB 檔案。
+- 同日部署：signaling（Version ID `ac97670f-…`，線上 signaling 腳本 24/24）與前端（Vercel）。正式網址上驗證：載入無 hydration 錯誤、加入者離開後新分頁重新加入並傳文字成功、建立者離開後加入者回到初始畫面並顯示提示。
 
 ### 2026-12-06 — 文件整理（`docs` commit）
 

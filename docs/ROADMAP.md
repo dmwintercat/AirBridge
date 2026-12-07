@@ -110,7 +110,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-1 重新配對時重建 RTCPeerConnection
 
-- **目前狀態**：✅ 已修正（2026-12-07）。每次配對都建立新的 `RTCPeerConnection`；舊連線事件以 `isCurrent()` 忽略；`peer:left` 時重置連線（同時修正 B9 的錯誤訊息）。本機兩分頁驗證：加入者離開 → 新分頁加入 → 文字與 3MB 檔案（SHA-256 一致）成功。尚未部署。
+- **目前狀態**：✅ 已修正（2026-12-07）。每次配對都建立新的 `RTCPeerConnection`；舊連線事件以 `isCurrent()` 忽略；`peer:left` 時重置連線（同時修正 B9 的錯誤訊息）。本機兩分頁驗證：加入者離開 → 新分頁加入 → 文字與 3MB 檔案（SHA-256 一致）成功。已部署（2026-12-07）。
 - **修改原因**：加入者重新整理或網路斷線後無法重新加入，是最常見的實際使用情境。
 - **預期收益**：同一房間可以重複配對，不用重建房間。
 - **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（`peer:left` 處理）、`apps/web/lib/webrtc/airbridge-peer.ts`（`handlePeerJoined` 前先 `resetPeerState()`）。
@@ -119,7 +119,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-2 只在 DataChannel open 時視為已連線
 
-- **目前狀態**：✅ 已修正（2026-12-07）。`webrtc-connected` 只由 DataChannel `open` 觸發；ICE 恢復時若 DataChannel 仍開著則回到已連線。原錯誤情境由 B1 觸發，修好後無法重現，此項只做程式碼檢查。尚未部署。
+- **目前狀態**：✅ 已修正（2026-12-07）。`webrtc-connected` 只由 DataChannel `open` 觸發；ICE 恢復時若 DataChannel 仍開著則回到已連線。原錯誤情境由 B1 觸發，修好後無法重現，此項只做程式碼檢查。已部署（2026-12-07）。
 - **修改原因**：ICE 連上不代表可以傳資料。
 - **預期收益**：「P2P 已連線」與「可以傳送」一致。
 - **主要模組**：`apps/web/lib/webrtc/airbridge-peer.ts`（`iceconnectionstatechange` 處理）。
@@ -128,7 +128,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-3 建立者離開時關閉房間
 
-- **目前狀態**：✅ 已修正（2026-12-07）。建立者離開時 `closeRoom("room-closed")`；前端若已 P2P 連線先保留，P2P 也斷掉時回到初始畫面。Node 腳本（24/24）與本機兩分頁驗證。尚未部署。
+- **目前狀態**：✅ 已修正（2026-12-07）。建立者離開時 `closeRoom("room-closed")`；前端若已 P2P 連線先保留，P2P 也斷掉時回到初始畫面。Node 腳本（24/24）與本機兩分頁驗證。已部署（2026-12-07）。
 - **修改原因**：沒有建立者的房間無法再核准任何人，殘留的加入者只會卡住，還可能與新房間混在一起。
 - **預期收益**：加入者立即看到「建立房間的裝置已離開」（`room-closed`，前端文案已存在）。
 - **主要模組**：`apps/signaling/src/index.ts`（`handleClose` 在建立者離開時呼叫 `closeRoom("room-closed")`）。
@@ -137,7 +137,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P0-4 修正 hydration mismatch
 
-- **目前狀態**：✅ 已修正（2026-12-07）。peerId 改在 `useEffect` 產生，產生前停用建立 / 加入按鈕。本機 production build 載入時 console 沒有錯誤。尚未部署。
+- **目前狀態**：✅ 已修正（2026-12-07）。peerId 改在 `useEffect` 產生，產生前停用建立 / 加入按鈕。本機 production build 載入時 console 沒有錯誤。已部署（2026-12-07）。
 - **修改原因**：每次載入都有 console 錯誤，會掩蓋真正的問題。
 - **預期收益**：乾淨的 console，避免不必要的重新渲染。
 - **主要模組**：`apps/web/app/ui/airbridge-client.tsx`（peerId 改在 `useEffect` 產生，或讓元件只在瀏覽器渲染）。
@@ -307,8 +307,8 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 ## 三、建議的前五項
 
-1. **P0-1 + P0-2 + P0-3**：✅ 2026-12-07 已修正（本機驗證，尚未部署）。
-2. **P0-4、P0-5、P0-6、P0-7**：✅ 2026-12-07 已修正（本機驗證，尚未部署）。
+1. **P0-1 + P0-2 + P0-3**：✅ 2026-12-07 已修正（本機與正式網址驗證，已部署）。
+2. **P0-4、P0-5、P0-6、P0-7**：✅ 2026-12-07 已修正（本機與正式網址驗證，已部署）。
 3. **P1-5 自動化測試**：先為 signaling 流程與 shared 函式補測試，再做後續修改。
 4. **P1-8 跨裝置驗證**：已有初步實測結果（iPhone Safari、行動網路 ↔ Wi-Fi 可用），剩下 Android、Firefox 與 iOS 下載大檔案要補測。
 5. **P1-1 + P1-2 Signaling 防護**：公開部署前必須完成。

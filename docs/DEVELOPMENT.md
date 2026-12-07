@@ -205,7 +205,7 @@ npx vercel@latest deploy --prod --yes
 | `vercel env add NEXT_PUBLIC_SIGNALING_URL` 回報已存在 | 這個變數 2026-03 就設在所有 Environment | 不需要再設。要改值先 `vercel env remove` 再 `vercel env add`，然後重新部署 |
 | 只部署 signaling 後，線上舊版前端連不上 | signaling 協定改版（6 位數字房號、確認加入），舊前端不相容 | 前端與 signaling 一起重新部署。目前網站沒有其他使用者，專案擁有者接受直接覆蓋正式環境、不另外建測試環境 |
 | 第一次執行 `npx vercel@latest` 卡很久沒有輸出 | npx 正在下載 Vercel CLI | 等它下載完成，之後會出現登入網址與代碼 |
-| 線上 console 出現 `Minified React error #418` | hydration mismatch（ROADMAP P0-4） | 2026-12-07 已在程式碼修正，部署新版後應該消失 |
+| 線上 console 出現 `Minified React error #418` | hydration mismatch（ROADMAP P0-4） | 2026-12-07 已修正並部署，正式網址載入時不再出現 |
 
 驗證部署是否成功的方法：
 
