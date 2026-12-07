@@ -286,8 +286,9 @@ DataChannel 設定：label `airbridge-data`、`ordered: true`、可靠傳輸（�
 | --- | --- | --- |
 | `text` | `transferId`、`text`、`createdAt` | 一則文字訊息 |
 | `file-meta` | `transferId`、`name`、`size`、`mimeType`、`kind`（`image` / `file`） | 開始一個檔案傳輸 |
-| `file-complete` | `transferId` | 檔案全部送完 |
-| `transfer-error` | `transferId`、`message` | 型別已定義、接收端會處理，但**目前沒有任何傳送端程式會送出** |
+| `file-complete` | `transferId` | 檔案全部送完（傳送端 → 接收端） |
+| `file-ack` | `transferId` | 接收端已完整收到並核對大小（接收端 → 傳送端）；2026-12-07 新增 |
+| `transfer-error` | `transferId`、`message` | 任一方中止傳輸時通知對方：接收端拒收或檔案不完整、傳送端中途失敗 |
 
 ### 8.2 檔案 chunk（二進位）
 
@@ -312,10 +313,15 @@ flowchart TD
   wait -- 是 --> block["等 bufferedamountlow 事件<br/>或每 60ms 輪詢 ≤ 256KB"]
   block --> send
   wait -- 否 --> send["channel.send(36B 標頭 + chunk)"]
-  send --> progress["更新進度；最後一塊時標示 completed<br/>（中途斷線或對方拒收則標示 failed）"]
+  send --> progress["更新進度（狀態維持 sending）<br/>中途斷線或對方拒收則標示 failed"]
   progress --> loop
-  loop -- 否 --> done["送 file-complete"]
+  loop -- 否 --> done["送 file-complete<br/>狀態改為 confirming"]
+  done --> ack{"30 秒內收到 file-ack?"}
+  ack -- 是 --> ok["標示 completed"]
+  ack -- 否 --> fail["標示 failed"]
 ```
+
+傳送端的進度條只代表「已經交給 DataChannel」。送完 `file-complete` 後進入 `confirming`，收到接收端的 `file-ack` 才標示 `completed`；`FILE_ACK_TIMEOUT_MS`（30 秒）內沒收到、連線中斷、或收到 `transfer-error`，都標示 `failed`。
 
 | 常數 | 值 |
 | --- | --- |
@@ -323,6 +329,7 @@ flowchart TD
 | `FILE_CHUNK_SIZE` | 64 KiB |
 | `BUFFERED_AMOUNT_HIGH_WATER_MARK` | 1 MiB |
 | `BUFFERED_AMOUNT_LOW_THRESHOLD` | 256 KiB |
+| `FILE_ACK_TIMEOUT_MS` | 30 秒 |
 
 多個檔案依序傳送（`handleFileInput` 逐一 `await`）。
 
@@ -331,7 +338,7 @@ flowchart TD
 1. 收到控制訊息：先檢查 JSON 格式與各欄位型別，不正確就忽略並顯示錯誤。
 2. 收到 `file-meta`：檢查 `size` 介於 0 與 `MAX_FILE_SIZE_BYTES` 之間、`transferId` 沒有重複、同時接收中的檔案不超過 4 個；通過才在 `incomingTransfers` 建立紀錄，否則列表顯示失敗並回送 `transfer-error`。
 3. 收到 chunk：依標頭的 `transferId` 找到紀錄，累計大小若會超過 `file-meta` 宣告的 `size`，就停止接收並回送 `transfer-error`；否則 push 進 `chunks` 陣列並更新進度。
-4. 收到 `file-complete`：實際收到的位元組數必須**剛好等於** `size`，否則標示失敗；通過才把所有 chunk 組成 `Blob`，用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽）。
+4. 收到 `file-complete`：實際收到的位元組數必須**剛好等於** `size`，否則標示失敗並回送 `transfer-error`；通過才把所有 chunk 組成 `Blob`，用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽），然後回送 `file-ack`。
 
 傳送端收到對方的 `transfer-error` 時，會停止還在進行的傳送迴圈。傳送迴圈也會檢查 DataChannel 是否還是同一條且為 open，中途斷線時把該項目標為失敗，而不是誤標為完成。
 
@@ -343,7 +350,8 @@ Object URL 的釋放：
 限制：
 
 - 整個檔案在接收端記憶體中保存兩份（chunk 陣列複製後再組成 Blob），傳送端用 `file.slice()` 逐塊讀取。
-- 沒有 ACK：傳送端在最後一塊放入緩衝區時就標示 completed（ROADMAP P1-3）。
+- 文字訊息沒有 ACK：送出就標示 completed（只有一則訊息，DataChannel 本身是可靠傳輸）。
+- 相容性：舊版前端不會回送 `file-ack`。新版傳送端對上還開著舊版頁面的接收端時，檔案其實收到了，但傳送端 30 秒後會顯示失敗；重新整理頁面即可。
 
 ## 9. 關鍵技術選擇與取捨
 
