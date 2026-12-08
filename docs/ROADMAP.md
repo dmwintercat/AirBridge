@@ -193,7 +193,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-3 傳輸完成確認（ACK）
 
-- **目前狀態**：✅ 已完成（2026-12-07）。新增 `file-ack` 訊息與 `confirming` 狀態；傳送端收到 ACK 才標示完成，30 秒逾時或連線中斷則標示失敗；接收端檔案不完整、傳送端中途失敗時都會送 `transfer-error` 通知對方。本機兩分頁驗證：8MB 檔案狀態依序為 sending → confirming → completed 且 SHA-256 一致；傳到 24% 時接收端離開，傳送端顯示失敗。ACK 逾時情境只做程式碼檢查。
+- **目前狀態**：✅ 已完成（2026-12-07）。新增 `file-ack` 訊息與 `confirming` 狀態；傳送端收到 ACK 才標示完成，30 秒逾時或連線中斷則標示失敗；接收端檔案不完整、傳送端中途失敗時都會送 `transfer-error` 通知對方。本機兩分頁驗證：8MB 檔案狀態依序為 sending → confirming → completed 且 SHA-256 一致；傳到 24% 時接收端離開，傳送端顯示失敗。ACK 逾時情境只做程式碼檢查。2026-12-08 已部署，正式網址驗證 5MB 檔案成功。
 - **修改原因**：傳送端的「completed」目前不可信。
 - **預期收益**：兩端狀態一致；傳送端失敗時送出 `transfer-error` 讓接收端知道。
 - **主要模組**：`packages/shared`（新增 `file-ack` 訊息型別）、`data-channel-protocol.ts`。

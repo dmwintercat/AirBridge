@@ -9,7 +9,8 @@
 - 新增 DataChannel 訊息 `file-ack` 與傳輸狀態 `confirming`（`packages/shared`）。
 - 傳送端送完檔案後顯示 `confirming`，收到接收端的 `file-ack` 才顯示 `completed`；30 秒（`FILE_ACK_TIMEOUT_MS`）內沒收到、連線中斷或收到 `transfer-error` 則顯示 `failed`。
 - 接收端檔案不完整、傳送端中途失敗時，都會送 `transfer-error` 通知對方。
-- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁傳 8MB 檔案（sending → confirming → completed，SHA-256 一致）；傳到 24% 時接收端離開，傳送端顯示失敗。ACK 逾時只做程式碼檢查。尚未部署。
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁傳 8MB 檔案（sending → confirming → completed，SHA-256 一致）；傳到 24% 時接收端離開，傳送端顯示失敗。ACK 逾時只做程式碼檢查。
+- 2026-12-08 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：5MB 檔案狀態依序為 sending → confirming → completed，SHA-256 一致。
 
 ### 2026-12-07 — 修正 ROADMAP P0-1～P0-7
 
