@@ -205,10 +205,10 @@ sequenceDiagram
 | 誰離開 | Signaling 的處理 | 前端的處理 |
 | --- | --- | --- |
 | 待確認的加入者 | 清掉待確認請求，通知建立者 `join:cancelled` | 建立者收起確認提示，繼續等待 |
-| 已加入的加入者 | 從房間移除，通知建立者 `peer:left`；房間保留 | 建立者丟掉舊的 `RTCPeerConnection`，回到「等待另一台裝置」，同一台或另一台裝置可以重新加入 |
+| 已加入的加入者 | 從房間移除，通知建立者 `peer:left`；房間保留 | 還沒 P2P 連線：建立者丟掉舊的 `RTCPeerConnection`，回到「等待另一台裝置」，同一台或另一台裝置可以重新加入。已 P2P 連線（含寬限期中）：先保留 P2P（可能只是對方手機網路斷了、WebSocket 先斷），等 P2P 也失敗或收到 `peer-leaving` 才回到「等待另一台裝置」（2026-12-09 起，ROADMAP P1-9） |
 | 建立者 | **關閉整個房間**（`closeRoom("room-closed")`）：已加入者與待確認者都收到 `room-closed` 並被斷線（2026-12-07 起，ROADMAP P0-3） | 加入者若還沒 P2P 連線，直接回到初始畫面並顯示「建立房間的裝置已離開」；若已 P2P 連線，先保留 P2P，等 P2P 也斷掉時再回到初始畫面 |
 
-前端若已是 `webrtc-connected`，會忽略 `room-expired`、`room-closed` 與 signaling 斷線，P2P 傳輸不受影響。之後 P2P 也中斷、而 signaling 已經不在時，這個房間無法再配對，前端會自動回到初始畫面並提示使用者重新建立或加入。
+前端若已是 `webrtc-connected` 或 `webrtc-reconnecting`，會忽略 `room-expired`、`room-closed` 與 signaling 斷線，P2P 傳輸不受影響。頁面關閉（`pagehide`）時會透過 DataChannel 送出 `peer-leaving`，讓對方立刻知道是「離開」而不是「網路中斷」；這則訊息不一定送得到（例如分頁被強制結束），送不到時對方會在寬限期逾時後才判定離開。之後 P2P 也中斷、而 signaling 已經不在時，這個房間無法再配對，前端會自動回到初始畫面並提示使用者重新建立或加入。
 
 ## 6. WebRTC 連線建立流程
 
@@ -252,7 +252,8 @@ sequenceDiagram
 - 每次配對（建立者收到 `peer:joined`、加入者收到 `signal:offer`）都建立**全新的** `RTCPeerConnection`，舊連線先關閉。
 - 舊連線、舊 DataChannel 晚到的事件，以及來自舊配對對象（`fromPeerId` 不是目前的 `remotePeerId`）的 answer / candidate 都會被忽略。
 - `handlePeerJoined` / `handleOffer` / `handleAnswer` 失敗時，畫面進入 `webrtc-failed` 並顯示錯誤；單一 ICE candidate 加入失敗只顯示錯誤，不直接判定失敗。
-- 沒有 ICE restart；`iceConnectionState` 變成 `disconnected` 就直接視為失敗（ROADMAP P1-9）。
+- `iceConnectionState` 變成 `disconnected` 時進入 `webrtc-reconnecting`，等最多 `ICE_DISCONNECTED_GRACE_MS`（10 秒）：期間恢復成 `connected` / `completed` 就回到 `webrtc-connected`，傳輸繼續；逾時仍是 `disconnected` 才判定 `webrtc-failed` 並把未完成的傳輸標示失敗。`failed` 仍然立即判定失敗（2026-12-09 起，ROADMAP P1-9）。
+- 沒有 ICE restart：寬限期只等瀏覽器自己恢復，不會主動重新協商。
 
 ## 7. 前端連線狀態
 
@@ -267,8 +268,11 @@ stateDiagram-v2
   peer_waiting --> webrtc_connecting: 對方加入（建立者）/ 收到 offer（加入者）
   webrtc_connecting --> webrtc_connected: DataChannel open
   webrtc_connecting --> webrtc_failed: connectionState failed
-  webrtc_connected --> webrtc_failed: ICE disconnected/failed、DataChannel close
-  webrtc_connected --> peer_waiting: 對方離開
+  webrtc_connected --> webrtc_reconnecting: ICE disconnected
+  webrtc_reconnecting --> webrtc_connected: 10 秒內 ICE 恢復
+  webrtc_reconnecting --> webrtc_failed: 10 秒逾時、ICE failed
+  webrtc_connected --> webrtc_failed: ICE failed、DataChannel close
+  webrtc_connected --> peer_waiting: 對方離開（peer-leaving，或 peer:left 後 P2P 也失敗）
   peer_waiting --> idle: 致命的房間錯誤、signaling 斷線
   webrtc_failed --> idle: P2P 中斷且 signaling 已關閉
   webrtc_failed --> signaling_connecting: 使用者重新建立 / 加入
@@ -289,6 +293,7 @@ DataChannel 設定：label `airbridge-data`、`ordered: true`、可靠傳輸（�
 | `file-complete` | `transferId` | 檔案全部送完（傳送端 → 接收端） |
 | `file-ack` | `transferId` | 接收端已完整收到並核對大小（接收端 → 傳送端）；2026-12-07 新增 |
 | `transfer-error` | `transferId`、`message` | 任一方中止傳輸時通知對方：接收端拒收或檔案不完整、傳送端中途失敗 |
+| `peer-leaving` | （無） | 頁面關閉（`pagehide`）時通知對方「我要離開了」，對方不用等斷線寬限期；2026-12-09 新增 |
 
 ### 8.2 檔案 chunk（二進位）
 

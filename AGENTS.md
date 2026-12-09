@@ -61,6 +61,7 @@ npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
 - 「可以傳送」只看 DataChannel `open`，不要再用 ICE `connected` 判斷。
 - `SignalingClient` 會把訊息排隊依序處理；處理函式可以 `await`，但不要在裡面等待另一則 signaling 訊息，否則會卡住佇列。
 - 建立者離開時 signaling 會關閉整個房間（`room-closed`）。
+- ICE `disconnected` 有 10 秒寬限期（`webrtc-reconnecting`）。P2P 已建立時（含寬限期）signaling 斷線、`room-closed`、`peer:left` 都不會立刻拆掉 P2P；判斷「P2P 已建立」用 `isPeerConnectionEstablished()`，不要只比對 `webrtc-connected`。
 - 部分檔案有 UTF-8 BOM，維持原樣即可。
 - 修改 `NEXT_PUBLIC_SIGNALING_URL` 後要重新 build，它在建置時寫入 bundle。
 - **部署**：前端在 Vercel（CLI 手動部署，沒有連 GitHub），signaling 在 Cloudflare Workers。Vercel 指令一定要在**專案根目錄**執行；Vercel 專案的 Root Directory 是 `apps/web`、Install Command 是 `cd ../.. && npm install`，改掉會讓 build 找不到 `@airbridge/shared`。完整步驟與遇過的問題見 `docs/DEVELOPMENT.md` 第 7 節。

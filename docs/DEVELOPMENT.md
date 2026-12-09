@@ -116,6 +116,7 @@ npm run build:signaling
 - [ ] 第三個分頁加入同一房號，收到「這個房間已經有兩台裝置了」
 - [ ] 加入者關閉或重新整理頁面後，建立者顯示「對方已離開房間」，同一台或另一台裝置再次加入並能傳送
 - [ ] 建立者關閉頁面後，加入者回到初始畫面並看到「建立房間的裝置已離開」或「房間也已關閉」的提示
+- [ ] 傳大檔案時讓網路中斷幾秒再恢復（手機關 Wi-Fi 再打開，或用程式把 `iceConnectionState` 模擬成 `disconnected`），畫面顯示「網路不穩，等待恢復」，恢復後傳輸完成；中斷超過 10 秒則顯示失敗
 - [ ] 瀏覽器 console 沒有錯誤
 
 本機測試正式 build 時注意：`npm run build:web` 會讀 `apps/web/.env.local`，裡面如果是正式的 signaling 網址，本機測試就會連到正式環境。要連本機 signaling，build 時加上 `NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:8787/ws`。另外 `next start` 的程序名稱是 `next-server`，停止時要確認舊的伺服器真的關掉了（例如 `lsof -nP -iTCP:3000 -sTCP:LISTEN`），否則會繼續提供舊的 build。
