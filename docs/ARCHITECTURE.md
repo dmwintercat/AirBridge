@@ -272,7 +272,7 @@ stateDiagram-v2
   webrtc_reconnecting --> webrtc_connected: 10 秒內 ICE 恢復
   webrtc_reconnecting --> webrtc_failed: 10 秒逾時、ICE failed
   webrtc_connected --> webrtc_failed: ICE failed、DataChannel close
-  webrtc_connected --> peer_waiting: 對方離開（peer-leaving，或 peer:left 後 P2P 也失敗）
+  webrtc_connected --> peer_waiting: 對方離開（收到 peer-leaving，或 signaling 通知離開後 P2P 也失敗）
   peer_waiting --> idle: 致命的房間錯誤、signaling 斷線
   webrtc_failed --> idle: P2P 中斷且 signaling 已關閉
   webrtc_failed --> signaling_connecting: 使用者重新建立 / 加入
