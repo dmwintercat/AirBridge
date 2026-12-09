@@ -1,5 +1,11 @@
 ﻿import type { Dispatch, SetStateAction } from "react";
-import { STUN_SERVERS, type ConnectionStage, type SignalingClientMessage, type TransferItem } from "@airbridge/shared";
+import {
+  ICE_DISCONNECTED_GRACE_MS,
+  STUN_SERVERS,
+  type ConnectionStage,
+  type SignalingClientMessage,
+  type TransferItem
+} from "@airbridge/shared";
 import { DataChannelProtocol } from "./data-channel-protocol";
 
 interface AirBridgePeerOptions {
@@ -8,6 +14,8 @@ interface AirBridgePeerOptions {
   onConnectionStageChange: (stage: ConnectionStage, message: string) => void;
   onTransferItemsChange: Dispatch<SetStateAction<TransferItem[]>>;
   onError: (message: string) => void;
+  // 對方透過 DataChannel 通知它的頁面正在關閉。
+  onRemotePeerLeaving: () => void;
 }
 
 export class AirBridgePeer {
@@ -19,12 +27,19 @@ export class AirBridgePeer {
   private channel: RTCDataChannel | null = null;
   // remote description 還沒設定好之前收到的 ICE candidate 先放這裡，設定好之後再一次加進去。
   private pendingRemoteCandidates: RTCIceCandidateInit[] = [];
+  // ICE disconnected 的寬限期計時器；在這段時間內恢復就當作沒事，逾時才判定失敗。
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: AirBridgePeerOptions) {
     this.options = options;
     this.protocol = new DataChannelProtocol({
       onTransferItemsChange: options.onTransferItemsChange,
-      onError: options.onError
+      onError: options.onError,
+      onPeerLeaving: () => {
+        // 對方明確說要離開了，不是網路中斷，不需要等寬限期。
+        this.clearDisconnectTimer();
+        this.options.onRemotePeerLeaving();
+      }
     });
   }
 
@@ -136,6 +151,16 @@ export class AirBridgePeer {
     }
   }
 
+  // 目前是否還有一條 P2P 連線（對方離開、連線被丟掉之後就是 false）。
+  hasActiveConnection(): boolean {
+    return this.connection !== null;
+  }
+
+  // 頁面關閉前呼叫，讓對方能立刻知道我們離開了，而不是誤以為網路中斷、等待寬限期。
+  notifyLeaving(): void {
+    this.protocol.sendPeerLeaving();
+  }
+
   markAllPendingAsFailed(message: string): void {
     this.protocol.markAllPendingAsFailed(message);
   }
@@ -182,6 +207,8 @@ export class AirBridgePeer {
       // ICE 連上只代表網路路徑通了，DataChannel 可能還沒開。
       // 「已連線、可以傳送」一律以 DataChannel 的 open 事件為準。
       if (state === "connected" || state === "completed") {
+        this.clearDisconnectTimer();
+
         if (this.channel?.readyState === "open") {
           // 短暫中斷後恢復：DataChannel 還開著，就回到可傳送狀態。
           this.options.onConnectionStageChange("webrtc-connected", "P2P 連線已恢復，可以繼續傳輸。");
@@ -190,9 +217,15 @@ export class AirBridgePeer {
         }
       }
 
-      if (state === "failed" || state === "disconnected") {
-        this.options.onConnectionStageChange("webrtc-failed", "WebRTC 連線失敗或中斷，請重試。");
-        this.protocol.markAllPendingAsFailed("WebRTC 連線中斷。");
+      // disconnected 常常只是暫時的（訊號變弱、切換 Wi-Fi / 行動網路），瀏覽器會自己嘗試恢復。
+      // 所以先進入寬限期，不要馬上把傳輸標成失敗；DataChannel 沒關閉，恢復後傳輸會接著進行。
+      if (state === "disconnected") {
+        this.startDisconnectTimer(connection);
+      }
+
+      // failed 代表瀏覽器已經放棄這條連線，不會再自己恢復。
+      if (state === "failed") {
+        this.failConnection("WebRTC 連線失敗或中斷，請重試。", "WebRTC 連線中斷。");
       }
     });
 
@@ -206,6 +239,7 @@ export class AirBridgePeer {
       }
 
       if (connection.connectionState === "failed") {
+        this.clearDisconnectTimer();
         this.options.onConnectionStageChange("webrtc-failed", "P2P 連線失敗，可能是 NAT 或防火牆限制。");
       }
     });
@@ -262,6 +296,45 @@ export class AirBridgePeer {
     });
   }
 
+  private startDisconnectTimer(connection: RTCPeerConnection): void {
+    // 已經在寬限期內就不要重新計時，避免狀態來回跳動時一直延長。
+    if (this.disconnectTimer) {
+      return;
+    }
+
+    this.options.onConnectionStageChange(
+      "webrtc-reconnecting",
+      `網路暫時中斷，正在等待恢復（最多 ${Math.round(ICE_DISCONNECTED_GRACE_MS / 1000)} 秒）…`
+    );
+
+    this.disconnectTimer = setTimeout(() => {
+      this.disconnectTimer = null;
+
+      // 計時期間連線可能已經被換掉或已經恢復，只有「同一條連線而且還沒恢復」才判定失敗。
+      if (!this.isCurrent(connection) || connection.iceConnectionState !== "disconnected") {
+        return;
+      }
+
+      this.failConnection(
+        "網路中斷太久，P2P 連線已失敗，請重新建立或加入房間。",
+        "網路中斷太久，傳輸未完成。"
+      );
+    }, ICE_DISCONNECTED_GRACE_MS);
+  }
+
+  private clearDisconnectTimer(): void {
+    if (this.disconnectTimer) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+  }
+
+  private failConnection(stageMessage: string, transferMessage: string): void {
+    this.clearDisconnectTimer();
+    this.options.onConnectionStageChange("webrtc-failed", stageMessage);
+    this.protocol.markAllPendingAsFailed(transferMessage);
+  }
+
   private async flushPendingCandidates(connection: RTCPeerConnection): Promise<void> {
     const candidates = this.pendingRemoteCandidates;
     this.pendingRemoteCandidates = [];
@@ -282,6 +355,7 @@ export class AirBridgePeer {
     this.channel = null;
     this.connection = null;
     this.pendingRemoteCandidates = [];
+    this.clearDisconnectTimer();
     this.protocol.detachChannel();
 
     if (connection) {

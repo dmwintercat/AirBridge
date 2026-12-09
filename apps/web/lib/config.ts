@@ -27,6 +27,10 @@ export const STAGE_COPY: Record<ConnectionStage, { title: string; description: s
     title: "P2P 已連線",
     description: "DataChannel 已開啟，現在可以直接傳文字、圖片與檔案。"
   },
+  "webrtc-reconnecting": {
+    title: "網路不穩，等待恢復",
+    description: "P2P 連線暫時中斷，正在等待網路恢復；恢復後會自動繼續，傳到一半的檔案不用重傳。"
+  },
   "webrtc-failed": {
     title: "連線失敗",
     description: "WebRTC 沒有成功建立，可能是 NAT 或網路限制。"

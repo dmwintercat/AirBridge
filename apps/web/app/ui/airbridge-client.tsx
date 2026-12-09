@@ -35,6 +35,13 @@ function formatRoomCodeDisplay(roomCode: string): string {
   return roomCode ? roomCode.split("").join(" ") : "";
 }
 
+// P2P 已經建立（包含網路暫時中斷、正在寬限期等待恢復）。這時 signaling 斷線或房間關閉都不影響傳輸。
+// 手機斷網時 signaling 的 WebSocket 通常也會一起斷，寬限期內一定要把它當作「已連線」處理，
+// 否則會被踢回初始畫面，網路恢復了也沒用。
+function isPeerConnectionEstablished(stage: ConnectionStage): boolean {
+  return stage === "webrtc-connected" || stage === "webrtc-reconnecting";
+}
+
 function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
   switch (stage) {
     case "signaling-ready":
@@ -71,6 +78,9 @@ export function AirBridgeClient() {
   const roomRoleRef = useRef<RoomRole>(null);
   const stageRef = useRef<ConnectionStage>("idle");
   const createAttemptsRef = useRef(0);
+  // 建立者端：對方已經離開 signaling（收到 peer:left），但 P2P 連線還在。
+  // 手機斷網時 WebSocket 會先斷，P2P 可能在寬限期內恢復，所以先不拆連線；等 P2P 也失敗了才當作對方真的離開。
+  const remotePeerLeftRef = useRef(false);
 
   // 當房號存在時，組出一個可分享的網址給另一台裝置加入。
   const shareLink = useMemo(() => {
@@ -135,6 +145,7 @@ export function AirBridgeClient() {
   // 回到「尚未加入房間」的狀態。keepExistingError 用在 signaling 斷線時，
   // 避免把比較具體的錯誤訊息（例如 Worker 網址錯誤）蓋掉。
   const leaveRoom = (reason: string, keepExistingError = false) => {
+    remotePeerLeftRef.current = false;
     signalingRef.current?.dispose();
     peerRef.current?.resetPeerState();
     syncRoomCode("");
@@ -161,7 +172,7 @@ export function AirBridgeClient() {
 
     // P2P 一旦連上就不再需要 signaling；房間逾時或建立者的 signaling 斷線只是 signaling 被關掉，
     // 不該中斷傳輸。之後 P2P 也斷掉時，onConnectionStageChange 會發現 signaling 已經不在而離開房間。
-    if ((code === "room-expired" || code === "room-closed") && stageRef.current === "webrtc-connected") {
+    if ((code === "room-expired" || code === "room-closed") && isPeerConnectionEstablished(stageRef.current)) {
       setStatusMessage(
         code === "room-closed"
           ? "建立房間的裝置已離開 signaling（不影響已建立的 P2P 連線）。"
@@ -207,7 +218,7 @@ export function AirBridgeClient() {
         }
 
         // P2P 已經連上時，signaling 斷線不影響傳輸；還沒連上時則是走不下去了。
-        if (stageRef.current === "webrtc-connected") {
+        if (isPeerConnectionEstablished(stageRef.current)) {
           setStatusMessage("signaling 已斷線（不影響已建立的 P2P 連線）。");
           return;
         }
@@ -262,6 +273,7 @@ export function AirBridgeClient() {
 
           // 為了避免雙方同時送 offer，只有建立房間的一方主動發起配對。
           if (roomRoleRef.current === "creator") {
+            remotePeerLeftRef.current = false;
             setConnectionStage("webrtc-connecting");
 
             try {
@@ -274,16 +286,17 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "peer:left") {
-          // 對方離開後，舊的 RTCPeerConnection 與 DataChannel 都不能再用了，整條連線丟掉。
-          // 下一台裝置加入時會從一條全新的連線開始配對。
-          peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
-          peer.resetPeerState();
-          setConnectionStage("peer-waiting");
-          setStatusMessage(
-            roomRoleRef.current === "creator"
-              ? "對方已離開房間，可以讓同一台或另一台裝置重新加入。"
-              : "對方已離開房間。"
-          );
+          // 對方的 signaling 斷了，但 P2P 還在：可能只是手機網路暫時中斷，先保留連線。
+          // 對方真的關掉網頁時 DataChannel 很快也會關閉，到時 onConnectionStageChange 會接手處理。
+          // stageRef 要等下一次 render 才會更新，所以同時確認連線物件還在：
+          // 對方剛透過 peer-leaving 說要離開時，連線已經被丟掉，這時就照「對方離開」處理。
+          if (isPeerConnectionEstablished(stageRef.current) && peer.hasActiveConnection()) {
+            remotePeerLeftRef.current = true;
+            setStatusMessage("對方與 signaling 的連線中斷，P2P 連線還在，傳輸會繼續。");
+            return;
+          }
+
+          handleRemotePeerGone();
           return;
         }
 
@@ -340,17 +353,55 @@ export function AirBridgeClient() {
           return;
         }
 
+        // 對方之前已經離開 signaling，現在 P2P 也斷了：確定對方離開，回到等待加入的狀態。
+        if (stage === "webrtc-failed" && remotePeerLeftRef.current) {
+          handleRemotePeerGone();
+          return;
+        }
+
         setConnectionStage(stage);
         setStatusMessage(message);
       },
       onTransferItemsChange: setTransferItems,
-      onError: setErrorMessage
+      onError: setErrorMessage,
+      onRemotePeerLeaving: () => {
+        // 建立者：加入者關掉網頁，回到等待加入的狀態，讓別的裝置可以加入。
+        // 加入者：建立者關掉網頁後房間也會被 signaling 關閉，直接回到初始畫面。
+        if (roomRoleRef.current === "creator") {
+          handleRemotePeerGone();
+          return;
+        }
+
+        peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
+        leaveRoom("建立房間的裝置已離開，請重新建立或加入房間。");
+      }
     });
+
+    // 頁面關閉（或在手機上被切到背景後丟棄）時，盡量通知對方我們要離開了。
+    const handlePageHide = () => {
+      peer.notifyLeaving();
+    };
+    window.addEventListener("pagehide", handlePageHide);
+
+    // 確定對方已經離開：舊的 RTCPeerConnection 與 DataChannel 都不能再用了，整條連線丟掉。
+    // 下一台裝置加入時會從一條全新的連線開始配對。
+    function handleRemotePeerGone() {
+      remotePeerLeftRef.current = false;
+      peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
+      peer.resetPeerState();
+      setConnectionStage("peer-waiting");
+      setStatusMessage(
+        roomRoleRef.current === "creator"
+          ? "對方已離開房間，可以讓同一台或另一台裝置重新加入。"
+          : "對方已離開房間。"
+      );
+    }
 
     signalingRef.current = signaling;
     peerRef.current = peer;
 
     return () => {
+      window.removeEventListener("pagehide", handlePageHide);
       peer.dispose();
       signaling.dispose();
     };

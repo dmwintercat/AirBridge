@@ -71,7 +71,16 @@ function parseControlMessage(data: string): DataChannelControlMessage | null {
     return null;
   }
 
-  if (!isRecord(value) || typeof value.transferId !== "string" || value.transferId.length === 0) {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  // peer-leaving 沒有 transferId，要在檢查 transferId 之前處理。
+  if (value.type === "peer-leaving") {
+    return { type: "peer-leaving" };
+  }
+
+  if (typeof value.transferId !== "string" || value.transferId.length === 0) {
     return null;
   }
 
@@ -100,6 +109,8 @@ function parseControlMessage(data: string): DataChannelControlMessage | null {
 interface ProtocolOptions {
   onTransferItemsChange: Dispatch<SetStateAction<TransferItem[]>>;
   onError: (message: string) => void;
+  // 對方送來 peer-leaving：對方的頁面正在關閉。
+  onPeerLeaving: () => void;
 }
 
 function encodeTextMessage(message: DataChannelControlMessage): string {
@@ -316,6 +327,11 @@ export class DataChannelProtocol {
 
       if (!message) {
         this.options.onError("收到格式不正確的傳輸訊息，已忽略。");
+        return;
+      }
+
+      if (message.type === "peer-leaving") {
+        this.options.onPeerLeaving();
         return;
       }
 
@@ -557,6 +573,11 @@ export class DataChannelProtocol {
   }
 
   // 送出控制訊息；連線已經關閉時就不送（對方也收不到了）。
+  // 頁面要關閉時呼叫：盡量通知對方我要離開了（送不送得到要看瀏覽器關閉頁面的速度）。
+  sendPeerLeaving(): void {
+    this.sendControl({ type: "peer-leaving" });
+  }
+
   private sendControl(message: DataChannelControlMessage): void {
     if (this.channel?.readyState !== "open") {
       return;

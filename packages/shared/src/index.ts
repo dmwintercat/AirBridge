@@ -15,6 +15,8 @@ export const MAX_JOIN_REJECTIONS = 3;
 export const MAX_SIGNALING_MESSAGE_CHARS = 64 * 1024;
 // 傳送端送出 file-complete 後，等接收端回傳 file-ack 的最長時間；超過就視為對方沒收到。
 export const FILE_ACK_TIMEOUT_MS = 30 * 1000;
+// ICE 回報 disconnected（網路暫時中斷）後，等它自己恢復的最長時間；超過才視為連線失敗。
+export const ICE_DISCONNECTED_GRACE_MS = 10 * 1000;
 
 export type ConnectionStage =
   | "idle"
@@ -23,6 +25,8 @@ export type ConnectionStage =
   | "peer-waiting"
   | "webrtc-connecting"
   | "webrtc-connected"
+  // 網路暫時中斷（ICE disconnected），正在寬限期內等待恢復；DataChannel 還開著，傳輸先暫停。
+  | "webrtc-reconnecting"
   | "webrtc-failed";
 
 export type TransferKind = "text" | "image" | "file";
@@ -85,12 +89,20 @@ export interface TransferErrorMessage {
   message: string;
 }
 
+// 頁面要關閉時（pagehide）透過 DataChannel 通知對方「我要離開了」。
+// 對 WebRTC 來說「對方關掉網頁」和「對方網路暫時中斷」看起來一樣，有這則訊息才能分辨：
+// 收到就直接當作對方離開，不用等斷線寬限期。這則訊息不一定送得到，送不到時仍靠寬限期逾時處理。
+export interface PeerLeavingMessage {
+  type: "peer-leaving";
+}
+
 export type DataChannelControlMessage =
   | TextMessage
   | FileMetaMessage
   | FileCompleteMessage
   | FileAckMessage
-  | TransferErrorMessage;
+  | TransferErrorMessage
+  | PeerLeavingMessage;
 
 export type RoomErrorCode =
   | "invalid-message"
