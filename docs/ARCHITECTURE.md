@@ -13,7 +13,7 @@
 | NAT 穿透 | Google 公開 STUN（`stun.l.google.com:19302`、`stun1…`） | — |
 | 套件管理 | npm workspaces | — |
 
-沒有使用任何 UI 函式庫、狀態管理函式庫或 WebRTC 包裝函式庫。
+沒有使用任何 UI 函式庫、狀態管理函式庫或 WebRTC 包裝函式庫。唯一的第三方執行期套件（Next.js / React 以外）是 `qrcode-generator`（MIT、無相依），只用來計算分享連結的 QR Code 格子，畫面由 `apps/web/app/ui/room-qr-code.tsx` 自己用 SVG 畫出來（2026-12-10 新增，專案擁有者同意）。
 
 ## 2. 目錄結構與職責
 
