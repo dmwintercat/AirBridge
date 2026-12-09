@@ -4,12 +4,19 @@
 
 ## [未發布] — `six-digit-room-code` 分支
 
+### 2026-12-10 — 修正無法重複傳送同一個檔案
+
+- 問題（專案擁有者實測發現）：傳完一個檔案後，再選同一個檔案沒有任何反應，列表只顯示上一次的「完成」。原因是檔案選擇器選完後沒有清空，瀏覽器認為值沒變而不觸發 `change`。和離開、重新加入房間無關。
+- 修正：選完檔案後先複製檔案清單，再清空 input。
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁連續傳同一個檔案兩次，選完後 input 已清空，接收端收到兩個檔案。本機是用程式設定 `input.files`，不是真的打開檔案選擇器；真實操作待部署後確認。尚未部署。
+
 ### 2026-12-09 — 網路短暫中斷的寬限期（ROADMAP P1-9）
 
 - ICE `disconnected` 不再立刻判定失敗：進入新的連線狀態 `webrtc-reconnecting`（「網路不穩，等待恢復」），10 秒（`ICE_DISCONNECTED_GRACE_MS`）內恢復就繼續傳輸，逾時才判定失敗。
 - P2P 已建立時（含寬限期），signaling 斷線、`room-closed`、`peer:left` 都先保留 P2P；建立者等 P2P 也失敗才當作對方離開。
 - 新增 DataChannel 訊息 `peer-leaving`：頁面關閉時通知對方，對方立刻回到正確畫面，不用等寬限期。
 - 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁以程式模擬 ICE `disconnected`（4 秒後恢復：100MB 傳輸完成；超過 10 秒：判定失敗並回到等待加入）、關閉加入者的 signaling WebSocket（P2P 仍可傳文字）、加入者與建立者離開頁面（對方立刻回到正確畫面）。真實網路中斷未驗證。
+- 專案擁有者 2026-12-10 用 iPhone 實測：傳輸中斷網再連上，傳輸成功（行動網路是否開啟未記錄）。
 - 2026-12-10 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：模擬 ICE `disconnected` 3 秒後恢復，30MB 傳輸完成；加入者離開頁面後建立者 1.5 秒內回到「等待另一台裝置」。
 
 ### 2026-12-09 — 單檔上限提高到 100MB（ROADMAP P1-10）
