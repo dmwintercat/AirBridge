@@ -9,7 +9,8 @@
 - ICE `disconnected` 不再立刻判定失敗：進入新的連線狀態 `webrtc-reconnecting`（「網路不穩，等待恢復」），10 秒（`ICE_DISCONNECTED_GRACE_MS`）內恢復就繼續傳輸，逾時才判定失敗。
 - P2P 已建立時（含寬限期），signaling 斷線、`room-closed`、`peer:left` 都先保留 P2P；建立者等 P2P 也失敗才當作對方離開。
 - 新增 DataChannel 訊息 `peer-leaving`：頁面關閉時通知對方，對方立刻回到正確畫面，不用等寬限期。
-- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁以程式模擬 ICE `disconnected`（4 秒後恢復：100MB 傳輸完成；超過 10 秒：判定失敗並回到等待加入）、關閉加入者的 signaling WebSocket（P2P 仍可傳文字）、加入者與建立者離開頁面（對方立刻回到正確畫面）。真實網路中斷未驗證。尚未部署。
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機兩分頁以程式模擬 ICE `disconnected`（4 秒後恢復：100MB 傳輸完成；超過 10 秒：判定失敗並回到等待加入）、關閉加入者的 signaling WebSocket（P2P 仍可傳文字）、加入者與建立者離開頁面（對方立刻回到正確畫面）。真實網路中斷未驗證。
+- 2026-12-10 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：模擬 ICE `disconnected` 3 秒後恢復，30MB 傳輸完成；加入者離開頁面後建立者 1.5 秒內回到「等待另一台裝置」。
 
 ### 2026-12-09 — 單檔上限提高到 100MB（ROADMAP P1-10）
 

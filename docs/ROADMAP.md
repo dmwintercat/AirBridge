@@ -255,7 +255,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
   - ICE `disconnected` 時進入新狀態 `webrtc-reconnecting`（畫面顯示「網路不穩，等待恢復」），最多等 10 秒（`ICE_DISCONNECTED_GRACE_MS`）；恢復就回到已連線，傳輸繼續；逾時才判定失敗。
   - 手機斷網時 signaling 的 WebSocket 通常也會斷：寬限期內忽略 signaling 斷線與 `room-closed`；建立者收到 `peer:left` 時，若 P2P 還在就先保留，等 P2P 也失敗才當作對方離開。
   - 新增 DataChannel 訊息 `peer-leaving`：頁面關閉（`pagehide`）時送出，對方立刻知道是離開而不是斷線，不用等 10 秒。送不到時（例如分頁被強制結束）仍會在寬限期逾時後判定離開。
-  - 驗證：`typecheck`、`build:web`、`build:signaling` 通過。本機同機 Chromium 兩分頁，用程式把 `iceConnectionState` 模擬成 `disconnected`：100MB 傳輸中斷 4 秒後恢復，傳輸完成；持續超過 10 秒則判定失敗並回到等待加入。關閉加入者的 signaling WebSocket 後 P2P 仍可傳文字。加入者 / 建立者離開頁面時，對方 1.5 秒內回到正確畫面。**真實網路中斷（手機關 Wi-Fi、切換網路）未驗證**：瀏覽器在真實斷網時是否會在 10 秒內恢復，要靠實機測試。
+  - 驗證：`typecheck`、`build:web`、`build:signaling` 通過。本機同機 Chromium 兩分頁，用程式把 `iceConnectionState` 模擬成 `disconnected`：100MB 傳輸中斷 4 秒後恢復，傳輸完成；持續超過 10 秒則判定失敗並回到等待加入。關閉加入者的 signaling WebSocket 後 P2P 仍可傳文字。加入者 / 建立者離開頁面時，對方 1.5 秒內回到正確畫面。2026-12-10 已部署，正式網址模擬測試通過。**真實網路中斷（手機關 Wi-Fi、切換網路）未驗證**：瀏覽器在真實斷網時是否會在 10 秒內恢復，要靠實機測試。
 - **原本狀態**：`disconnected` 立即視為失敗。
 - **修改原因**：短暫網路抖動就會讓傳輸失敗。
 - **預期收益**：短暫中斷可自動恢復。
