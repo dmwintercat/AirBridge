@@ -708,7 +708,7 @@ export function AirBridgeClient() {
               }}
             >
               <strong>{canSend ? "桌面版可直接拖放圖片或檔案" : "連線完成後可拖放圖片或檔案"}</strong>
-              <span className="hint">這裡適合 MVP 小檔案，單檔上限 {formatBytes(MAX_FILE_SIZE_BYTES)}。</span>
+              <span className="hint">單檔上限 {formatBytes(MAX_FILE_SIZE_BYTES)}，檔案不經過伺服器，直接傳到對方裝置。</span>
             </div>
           </div>
         </div>

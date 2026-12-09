@@ -17,9 +17,17 @@ import {
 
 interface TransferState {
   item: TransferItem;
-  chunks: Uint8Array[];
+  // 已經合併好的 Blob 片段。瀏覽器可以把 Blob 存在 JavaScript heap 以外（有些瀏覽器會放到磁碟），
+  // 比一直保留大量 Uint8Array 更省記憶體。
+  blobParts: Blob[];
+  // 還沒合併成 Blob 的 chunk，累積到 RECEIVE_BLOB_FLUSH_BYTES 就合併一次。
+  pendingChunks: Uint8Array[];
+  pendingBytes: number;
   receivedBytes: number;
 }
+
+// 接收端每累積這麼多資料就先合併成一個 Blob，避免收完才一次組裝、記憶體瞬間變成檔案大小的 2～3 倍。
+const RECEIVE_BLOB_FLUSH_BYTES = 8 * 1024 * 1024;
 
 // 接收到的檔案會以 Object URL 的形式留在記憶體裡供預覽與下載。
 // 超過這個總量時，從最舊的檔案開始釋放，避免長時間使用時記憶體只增不減。
@@ -28,10 +36,25 @@ const MAX_RETAINED_RECEIVED_BYTES = 100 * 1024 * 1024;
 // 同時接收中的檔案數量上限，避免對方一次開很多個傳輸把記憶體塞滿。
 const MAX_CONCURRENT_INCOMING_TRANSFERS = 4;
 
+// 同時接收中的檔案「宣告大小總和」上限。單檔可以到 MAX_FILE_SIZE_BYTES，
+// 但如果同時收好幾個大檔案，手機瀏覽器的記憶體會撐不住，所以總量也要限制。
+const MAX_CONCURRENT_INCOMING_BYTES = MAX_FILE_SIZE_BYTES;
+
 interface RetainedObjectUrl {
   transferId: string;
   url: string;
   size: number;
+}
+
+// 把暫存的 chunk 合併成一個 Blob 片段，然後放掉這些 chunk 的參照，讓記憶體可以被回收。
+function flushPendingChunks(transfer: TransferState): void {
+  if (transfer.pendingChunks.length === 0) {
+    return;
+  }
+
+  transfer.blobParts.push(new Blob(transfer.pendingChunks as BlobPart[]));
+  transfer.pendingChunks = [];
+  transfer.pendingBytes = 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -228,6 +251,8 @@ export class DataChannelProtocol {
       channel.send(encodeTextMessage(metaMessage));
 
       let offset = 0;
+      // 只有百分比改變時才更新畫面；100MB 有一千多個 chunk，每個都重新 render 會讓手機變慢。
+      let lastProgress = 0;
 
       while (offset < file.size) {
         const blobChunk = file.slice(offset, offset + FILE_CHUNK_SIZE);
@@ -238,10 +263,12 @@ export class DataChannelProtocol {
         offset += buffer.byteLength;
 
         // 這裡的進度只代表「已經交給 DataChannel」，不代表對方已經收到，所以維持 sending。
-        this.updateItem(transferId, {
-          progress: clampProgress((offset / file.size) * 100),
-          status: "sending"
-        });
+        const progress = clampProgress((offset / file.size) * 100);
+
+        if (progress !== lastProgress) {
+          lastProgress = progress;
+          this.updateItem(transferId, { progress, status: "sending" });
+        }
       }
 
       assertChannelStillOpen();
@@ -328,6 +355,21 @@ export class DataChannelProtocol {
           return;
         }
 
+        let incomingBytes = 0;
+
+        for (const transfer of this.incomingTransfers.values()) {
+          incomingBytes += transfer.item.size;
+        }
+
+        if (incomingBytes + message.size > MAX_CONCURRENT_INCOMING_BYTES) {
+          this.rejectIncoming(
+            message.transferId,
+            message.name,
+            `同時接收的檔案總大小超過 ${formatBytes(MAX_CONCURRENT_INCOMING_BYTES)}，請等前一個檔案收完再傳。`
+          );
+          return;
+        }
+
         const item: TransferItem = {
           id: message.transferId,
           kind: message.kind,
@@ -342,7 +384,9 @@ export class DataChannelProtocol {
 
         this.incomingTransfers.set(message.transferId, {
           item,
-          chunks: [],
+          blobParts: [],
+          pendingChunks: [],
+          pendingBytes: 0,
           receivedBytes: 0
         });
 
@@ -367,12 +411,11 @@ export class DataChannelProtocol {
           return;
         }
 
-        const blobParts = transfer.chunks.map((chunk) => {
-          const copy = new Uint8Array(chunk.byteLength);
-          copy.set(chunk);
-          return copy;
-        });
-        const blob = new Blob(blobParts, { type: transfer.item.mimeType });
+        // 把最後一批 chunk 合併，再把所有 Blob 片段組成完整檔案。
+        // 用 Blob 組 Blob 時瀏覽器只會引用原本的資料，不需要再複製一份。
+        flushPendingChunks(transfer);
+        const blob = new Blob(transfer.blobParts, { type: transfer.item.mimeType });
+        transfer.blobParts = [];
         const objectUrl = URL.createObjectURL(blob);
 
         this.updateItem(message.transferId, {
@@ -436,13 +479,22 @@ export class DataChannelProtocol {
       return;
     }
 
-    transfer.chunks.push(body);
+    const previousProgress = clampProgress((transfer.receivedBytes / transfer.item.size) * 100);
+
+    transfer.pendingChunks.push(body);
+    transfer.pendingBytes += body.byteLength;
     transfer.receivedBytes += body.byteLength;
 
-    this.updateItem(transferId, {
-      progress: clampProgress((transfer.receivedBytes / transfer.item.size) * 100),
-      status: "receiving"
-    });
+    if (transfer.pendingBytes >= RECEIVE_BLOB_FLUSH_BYTES) {
+      flushPendingChunks(transfer);
+    }
+
+    // 只有百分比改變時才更新畫面，減少大檔案接收時的 render 次數。
+    const progress = clampProgress((transfer.receivedBytes / transfer.item.size) * 100);
+
+    if (progress !== previousProgress) {
+      this.updateItem(transferId, { progress, status: "receiving" });
+    }
   }
 
   private async waitForBufferedAmount(channel: RTCDataChannel): Promise<void> {

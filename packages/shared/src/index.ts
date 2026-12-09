@@ -1,4 +1,5 @@
-﻿export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+﻿// 單檔上限。接收端會把整個檔案留在記憶體，所以不能無限放大；iPhone Safari 能否承受 100MB 需要實機驗證。
+export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
 export const FILE_CHUNK_SIZE = 64 * 1024;
 export const DATA_CHANNEL_LABEL = "airbridge-data";
 export const BUFFERED_AMOUNT_LOW_THRESHOLD = 256 * 1024;
