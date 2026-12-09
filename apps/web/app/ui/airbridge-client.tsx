@@ -477,7 +477,16 @@ export function AirBridgeClient() {
     setTextMessage("");
   };
 
-  const handleFileInput = async (files: FileList | null) => {
+  // 檔案選擇器的 onChange：先把選到的檔案複製出來，再清空 input。
+  // 不清空的話，下次選「同一個檔案」時瀏覽器認為值沒變，不會觸發 change，看起來就像按了沒反應。
+  // 注意 files 會跟著 value 一起被清掉，所以一定要先 Array.from 複製。
+  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    void handleFileInput(files);
+  };
+
+  const handleFileInput = async (files: FileList | File[] | null) => {
     // 處理檔案選擇器或拖放進來的檔案。
     if (!files?.length) {
       return;
@@ -728,12 +737,12 @@ export function AirBridgeClient() {
                     type="file"
                     accept="image/*"
                     disabled={!canSend}
-                    onChange={(event) => void handleFileInput(event.target.files)}
+                    onChange={handleFileInputChange}
                   />
                 </label>
                 <label className={`ghost-button ${canSend ? "" : "is-disabled"}`}>
                   選擇檔案
-                  <input hidden type="file" disabled={!canSend} onChange={(event) => void handleFileInput(event.target.files)} />
+                  <input hidden type="file" disabled={!canSend} onChange={handleFileInputChange} />
                 </label>
               </div>
             </div>
