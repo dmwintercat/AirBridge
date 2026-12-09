@@ -17,8 +17,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ROOM_ERROR_COPY, SIGNALING_URL, STAGE_COPY } from "../../lib/config";
 import { SignalingClient } from "../../lib/signaling-client";
 import { AirBridgePeer } from "../../lib/webrtc/airbridge-peer";
+import { RoomQrCode } from "./room-qr-code";
 
 type RoomRole = "creator" | "joiner" | null;
+
+// 這幾種狀態代表傳輸還沒結束：離開房間前要提醒，清除列表時也要保留。
+const ACTIVE_TRANSFER_STATUSES: ReadonlySet<TransferItem["status"]> = new Set<TransferItem["status"]>([
+  "pending",
+  "sending",
+  "confirming",
+  "receiving"
+]);
 
 // 短碼剛好撞到使用中的房間時，自動換一組重試的次數上限。
 const MAX_CREATE_ATTEMPTS = 5;
@@ -78,6 +87,8 @@ export function AirBridgeClient() {
   const roomRoleRef = useRef<RoomRole>(null);
   const stageRef = useRef<ConnectionStage>("idle");
   const createAttemptsRef = useRef(0);
+  // 分享連結的文字框：自動複製失敗時，把連結選起來讓使用者手動複製。
+  const shareLinkInputRef = useRef<HTMLInputElement | null>(null);
   // 建立者端：對方已經離開 signaling（收到 peer:left），但 P2P 連線還在。
   // 手機斷網時 WebSocket 會先斷，P2P 可能在寬限期內恢復，所以先不拆連線；等 P2P 也失敗了才當作對方真的離開。
   const remotePeerLeftRef = useRef(false);
@@ -461,8 +472,44 @@ export function AirBridgeClient() {
       return;
     }
 
-    await navigator.clipboard.writeText(shareLink);
-    setStatusMessage("分享連結已複製。");
+    try {
+      // 非 HTTPS 頁面、瀏覽器不允許，或使用者拒絕權限時，navigator.clipboard 可能不存在或丟出錯誤。
+      if (!navigator.clipboard) {
+        throw new Error("clipboard unavailable");
+      }
+
+      await navigator.clipboard.writeText(shareLink);
+      setStatusMessage("分享連結已複製。");
+    } catch {
+      // 自動複製失敗：把連結選起來，使用者可以直接按複製（手機長按、電腦 Ctrl/Cmd + C）。
+      const input = shareLinkInputRef.current;
+      input?.focus();
+      input?.select();
+      setStatusMessage("無法自動複製，已幫你選取分享連結，請手動複製（手機長按、電腦按 Ctrl/Cmd + C）。");
+    }
+  };
+
+  const handleLeaveRoom = () => {
+    // 主動離開房間：先透過 DataChannel 通知對方，再關閉 P2P 與 signaling，回到初始畫面。
+    const hasActiveTransfer = transferItems.some((item) => ACTIVE_TRANSFER_STATUSES.has(item.status));
+
+    if (hasActiveTransfer && !window.confirm("還有傳輸正在進行，離開後會中斷。確定要離開房間嗎？")) {
+      return;
+    }
+
+    peerRef.current?.notifyLeaving();
+    leaveRoom("");
+    setStatusMessage("你已離開房間，可以重新建立或加入房間。");
+  };
+
+  const handleClearHistory = () => {
+    // 清除已結束（完成或失敗）的傳輸紀錄，並釋放收到的檔案佔用的記憶體；進行中的傳輸保留。
+    const finishedIds = transferItems
+      .filter((item) => !ACTIVE_TRANSFER_STATUSES.has(item.status))
+      .map((item) => item.id);
+
+    peerRef.current?.releaseTransfers(finishedIds);
+    setTransferItems((items) => items.filter((item) => ACTIVE_TRANSFER_STATUSES.has(item.status)));
   };
 
   const handleSendText = async () => {
@@ -687,8 +734,30 @@ export function AirBridgeClient() {
                 <button className="ghost-button" type="button" disabled={!shareLink} onClick={handleCopyLink}>
                   複製分享連結
                 </button>
+                {roomCode ? (
+                  <button className="ghost-button" type="button" onClick={handleLeaveRoom}>
+                    離開房間
+                  </button>
+                ) : null}
               </div>
-              {shareLink ? <div className="hint share-link">{shareLink}</div> : null}
+              {shareLink ? (
+                <input
+                  ref={shareLinkInputRef}
+                  className="share-link"
+                  type="text"
+                  readOnly
+                  value={shareLink}
+                  aria-label="分享連結"
+                  onFocus={(event) => event.target.select()}
+                />
+              ) : null}
+              {/* 建立者等待對方加入時顯示 QR Code：手機用相機掃描就能打開分享連結。連上之後就收起來。 */}
+              {shareLink && roomRole === "creator" && !isPeerConnectionEstablished(connectionStage) ? (
+                <div className="qr-box">
+                  <RoomQrCode value={shareLink} />
+                  <span className="hint">用手機相機掃描，就能直接打開這個房間的加入頁面。</span>
+                </div>
+              ) : null}
               <details className="tech-details">
                 <summary>顯示技術資訊</summary>
                 <div className="tech-details-body">
@@ -776,7 +845,14 @@ export function AirBridgeClient() {
 
       {/* 底部傳輸列表：顯示每一筆文字/圖片/檔案傳輸的進度與結果 */}
       <section className="panel" style={{ marginTop: 24 }}>
-        <h2>傳輸列表</h2>
+        <div className="panel-head">
+          <h2>傳輸列表</h2>
+          {transferItems.some((item) => !ACTIVE_TRANSFER_STATUSES.has(item.status)) ? (
+            <button className="ghost-button" type="button" onClick={handleClearHistory}>
+              清除已結束的紀錄
+            </button>
+          ) : null}
+        </div>
         <div className="transfer-list">
           {transferItems.length === 0 ? (
             <div className="room-box empty-state">

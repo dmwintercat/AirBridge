@@ -183,6 +183,21 @@ export class DataChannelProtocol {
     this.retainedObjectUrls = [];
   }
 
+  // 清除傳輸列表時呼叫：釋放這些項目佔用的 Object URL（收到的檔案內容），讓記憶體可以被回收。
+  // 只處理已結束的項目；進行中的傳輸由呼叫端過濾掉，不會傳進來。
+  releaseTransfers(transferIds: string[]): void {
+    const ids = new Set(transferIds);
+
+    this.retainedObjectUrls = this.retainedObjectUrls.filter((retained) => {
+      if (!ids.has(retained.transferId)) {
+        return true;
+      }
+
+      URL.revokeObjectURL(retained.url);
+      return false;
+    });
+  }
+
   async sendText(text: string): Promise<void> {
     this.ensureChannelReady();
 

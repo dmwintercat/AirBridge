@@ -161,6 +161,11 @@ export class AirBridgePeer {
     this.protocol.sendPeerLeaving();
   }
 
+  // 清除傳輸列表時釋放已結束項目的記憶體。
+  releaseTransfers(transferIds: string[]): void {
+    this.protocol.releaseTransfers(transferIds);
+  }
+
   markAllPendingAsFailed(message: string): void {
     this.protocol.markAllPendingAsFailed(message);
   }
