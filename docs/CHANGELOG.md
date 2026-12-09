@@ -11,7 +11,8 @@
 - 接收端限制同時接收中的檔案宣告大小總和不超過 100MB，超過就拒收並通知傳送端。
 - 傳送與接收的進度只在百分比改變時更新畫面。
 - 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機同機 Chromium 兩分頁傳 100 MiB 檔案約 11 秒，SHA-256 一致；超過上限的檔案被擋下並顯示錯誤。同時接收總量的拒收只做程式碼檢查。
-- 2026-12-09 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：同機 Chromium 兩分頁傳 100 MiB 檔案約 8 秒，狀態 completed，SHA-256 一致。iPhone Safari 收發 100MB 未驗證。
+- 2026-12-09 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：同機 Chromium 兩分頁傳 100 MiB 檔案約 8 秒，狀態 completed，SHA-256 一致。
+- 專案擁有者 2026-12-09 實測：電腦傳 100 MiB 檔案到 iPhone Safari（正式網址），iPhone 顯示可下載狀態（接收端要核對收到的大小剛好等於宣告大小才會產生下載連結）。iPhone 存檔到「檔案」App、iPhone 傳 100MB 到電腦未驗證。
 
 ### 2026-12-07 — 傳輸完成確認（ROADMAP P1-3）
 
