@@ -304,7 +304,7 @@ DataChannel 設定：label `airbridge-data`、`ordered: true`、可靠傳輸（�
 
 ```mermaid
 flowchart TD
-  start["sendFile(file)"] --> check{"channel open?<br/>size ≤ 10MB?"}
+  start["sendFile(file)"] --> check{"channel open?<br/>size ≤ 100MB?"}
   check -- 否 --> err["throw → onError"]
   check -- 是 --> meta["送 file-meta"]
   meta --> loop{"offset < size?"}
@@ -325,7 +325,7 @@ flowchart TD
 
 | 常數 | 值 |
 | --- | --- |
-| `MAX_FILE_SIZE_BYTES` | 10 MiB |
+| `MAX_FILE_SIZE_BYTES` | 100 MiB |
 | `FILE_CHUNK_SIZE` | 64 KiB |
 | `BUFFERED_AMOUNT_HIGH_WATER_MARK` | 1 MiB |
 | `BUFFERED_AMOUNT_LOW_THRESHOLD` | 256 KiB |
@@ -336,9 +336,9 @@ flowchart TD
 ### 8.4 接收
 
 1. 收到控制訊息：先檢查 JSON 格式與各欄位型別，不正確就忽略並顯示錯誤。
-2. 收到 `file-meta`：檢查 `size` 介於 0 與 `MAX_FILE_SIZE_BYTES` 之間、`transferId` 沒有重複、同時接收中的檔案不超過 4 個；通過才在 `incomingTransfers` 建立紀錄，否則列表顯示失敗並回送 `transfer-error`。
-3. 收到 chunk：依標頭的 `transferId` 找到紀錄，累計大小若會超過 `file-meta` 宣告的 `size`，就停止接收並回送 `transfer-error`；否則 push 進 `chunks` 陣列並更新進度。
-4. 收到 `file-complete`：實際收到的位元組數必須**剛好等於** `size`，否則標示失敗並回送 `transfer-error`；通過才把所有 chunk 組成 `Blob`，用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽），然後回送 `file-ack`。
+2. 收到 `file-meta`：檢查 `size` 介於 0 與 `MAX_FILE_SIZE_BYTES` 之間、`transferId` 沒有重複、同時接收中的檔案不超過 4 個、宣告大小總和不超過 `MAX_FILE_SIZE_BYTES`（100 MiB）；通過才在 `incomingTransfers` 建立紀錄，否則列表顯示失敗並回送 `transfer-error`。
+3. 收到 chunk：依標頭的 `transferId` 找到紀錄，累計大小若會超過 `file-meta` 宣告的 `size`，就停止接收並回送 `transfer-error`；否則放進 `pendingChunks`；每累積 8 MiB（`RECEIVE_BLOB_FLUSH_BYTES`）就合併成一個 `Blob` 片段放進 `blobParts`，降低記憶體峰值。進度只在百分比改變時更新畫面（傳送端也一樣）。
+4. 收到 `file-complete`：實際收到的位元組數必須**剛好等於** `size`，否則標示失敗並回送 `transfer-error`；通過才把剩下的 chunk 合併，再把所有 `Blob` 片段組成完整的 `Blob`（以 Blob 組 Blob 不會再複製資料），用 `URL.createObjectURL()` 產生下載連結（圖片同時作為預覽），然後回送 `file-ack`。
 
 傳送端收到對方的 `transfer-error` 時，會停止還在進行的傳送迴圈。傳送迴圈也會檢查 DataChannel 是否還是同一條且為 open，中途斷線時把該項目標為失敗，而不是誤標為完成。
 
