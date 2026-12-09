@@ -10,7 +10,8 @@
 - 接收端每 8 MiB 把 chunk 合併成 Blob 片段，組裝完整檔案時不再複製一份，降低記憶體峰值。
 - 接收端限制同時接收中的檔案宣告大小總和不超過 100MB，超過就拒收並通知傳送端。
 - 傳送與接收的進度只在百分比改變時更新畫面。
-- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機同機 Chromium 兩分頁傳 100 MiB 檔案約 11 秒，SHA-256 一致；超過上限的檔案被擋下並顯示錯誤。同時接收總量的拒收只做程式碼檢查。尚未部署，iPhone Safari 收發 100MB 未驗證。
+- 驗證：`typecheck`、`build:web`、`build:signaling` 通過；本機同機 Chromium 兩分頁傳 100 MiB 檔案約 11 秒，SHA-256 一致；超過上限的檔案被擋下並顯示錯誤。同時接收總量的拒收只做程式碼檢查。
+- 2026-12-09 部署前端到 Vercel（signaling 不需要更新）。正式網址驗證：同機 Chromium 兩分頁傳 100 MiB 檔案約 8 秒，狀態 completed，SHA-256 一致。iPhone Safari 收發 100MB 未驗證。
 
 ### 2026-12-07 — 傳輸完成確認（ROADMAP P1-3）
 
