@@ -1,4 +1,4 @@
-﻿# AirBridge
+# AirBridge
 
 Send text, images and small files between two devices straight from the browser. No app, no account, and your files never touch a server.
 
@@ -111,4 +111,4 @@ The detailed docs are written in Traditional Chinese with technical terms in Eng
 
 ## License
 
-No license file has been added yet.
+[MIT](LICENSE)
