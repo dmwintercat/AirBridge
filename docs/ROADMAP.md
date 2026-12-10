@@ -23,7 +23,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 | B2（✅ 2026-12-07 已修正，P0-2） | ICE 連上（`iceConnectionState = connected`）時就把狀態設為 `webrtc-connected` 並開放傳送，但 DataChannel 可能還沒開啟，或根本開不起來 | 實測：B1 情境中加入者顯示「P2P 已連線」、傳送框可用，實際上無法傳輸 | 使用者以為可以傳，按下後只得到錯誤 |
 | B3（✅ 2026-12-07 已修正，P0-3） | 建立者離開後，加入者留在 Durable Object 的 `sessions` 中，畫面卡在「等待另一台裝置」，直到房間逾時（最長 15 分鐘）。若此時剛好有人用同一房號建立房間，會與殘留的加入者共處一房，之後所有加入者都會收到 `room-full` | 實測（Node 腳本） | 加入者沒有明確的失敗提示；房號碰撞時會產生錯亂的房間 |
 | B4（✅ 2026-12-07 已修正，P0-4） | SSR hydration mismatch：`useState(() => createPeerId())` 在伺服器與瀏覽器各產生一次隨機 ID，「裝置代號」與「Peer ID」文字不一致 | 實測：每次載入 console 都有 `Hydration failed` 錯誤 | React 會丟掉伺服器 HTML 重新渲染；開發時 console 有錯誤，也可能掩蓋其他問題 |
-| B5 | `npm run lint:web` 無法執行：沒有 ESLint 設定與相依，`next lint` 會跳出互動精靈 | 實測 | 沒有任何靜態檢查 |
+| B5（✅ 2026-12-10 已修正，P1-6） | `npm run lint:web` 無法執行：沒有 ESLint 設定與相依，`next lint` 會跳出互動精靈 | 實測 | 沒有任何靜態檢查 |
 | B6（✅ 2026-12-07 已修正，P0-7） | 接收端產生的 Object URL 從未 `URL.revokeObjectURL()` | 程式碼 | 長時間使用、收多個檔案時記憶體只增不減（10MB 上限下影響有限） |
 | B7（✅ 2026-12-07 已修正，P1-3） | 傳送端在最後一塊放進緩衝區時就標示 `completed`，沒有接收端確認 | 程式碼 | 連線在緩衝區清空前中斷時，傳送端顯示成功、接收端實際失敗 |
 | B8（✅ 2026-12-07 已修正，P0-5） | `SignalingClient` 以 `void onMessage()` 呼叫非同步處理；`handleOffer` / `handleAnswer` / `addIceCandidate` 的例外沒有被捕捉 | 程式碼 | SDP 或 candidate 處理失敗時沒有錯誤提示，畫面停在「WebRTC 建立中」 |
@@ -173,7 +173,13 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-1 Signaling 防護：Origin 檢查與 rate limit
 
-- **目前狀態**：未實現。
+- **目前狀態**：🟡 2026-12-10 已實作，尚未部署。
+  - Origin 白名單 `ALLOWED_ORIGINS`（`wrangler.toml` 的 `[vars]`）：正式網址與 `localhost:3000`、`127.0.0.1:3000`。沒帶 Origin 的請求放行。
+  - Cloudflare Rate Limiting binding `CONNECT_RATE_LIMITER`：同一個 IP 每 60 秒最多 30 條連線；超過時送 `rate-limited` 再關閉。
+  - 每條連線 10 秒內最多 100 則訊息，超過就斷線。
+  - 新錯誤代碼 `rate-limited` 與中文文案。
+  - 驗證：signaling 整合測試（本機 Worker）涵蓋白名單、IP 頻率限制、訊息灌爆。**部署到 Cloudflare 後的實際行為未驗證**；Rate Limiting binding 在帳號方案上是否可用也要部署時確認。
+- **原本狀態**：未實現。
 - **修改原因**：防止他人盜用 Worker、降低暴力猜測與房號探測。
 - **預期收益**：可控的成本與基本的濫用防護。
 - **主要模組**：`apps/signaling/src/index.ts`（Worker `fetch` 檢查 `Origin` 白名單；使用 Cloudflare Rate Limiting binding 或 DO 計數）、`wrangler.toml`。可順便檢查 `signal:*` 的 `payload` 格式（目前只有 64K 字元的整體上限）。
@@ -183,7 +189,8 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-2 限制加入請求的騷擾與佔位
 
-- **目前狀態**：未實現。
+- **目前狀態**：🟡 2026-12-10 已實作，尚未部署。加入請求逾時（60 秒沒人處理）也計入拒絕次數，累計 3 次（`MAX_JOIN_REJECTIONS`）就關閉房間；`room-locked` 文案改為「被拒絕或逾時太多次」。拒絕 3 次的情境有整合測試；逾時的情境要等 3 分鐘，只做程式碼檢查。「房號是否存在」的資訊外洩沒有處理，靠 P1-1 的頻率限制降低探測速度。
+- **原本狀態**：未實現。
 - **修改原因**：逾時不計入拒絕次數，攻擊者可讓房間一直 `room-busy`。
 - **預期收益**：真正的加入者不會被擋住。
 - **主要模組**：`apps/signaling/src/index.ts`（逾時也計入、或縮短逾時、或限制每個房間的總請求次數）、`packages/shared`（常數）。
@@ -211,7 +218,11 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-5 自動化測試與 CI
 
-- **目前狀態**：沒有任何測試。
+- **目前狀態**：🟡 2026-12-10 大部分完成。
+  - Vitest（根目錄 `npm test`）：shared 純函式、`DataChannelProtocol`（假的 DataChannel，涵蓋 ACK、拒收、大小檢查、斷線等）、signaling 整合測試（`unstable_startWorker` 啟動本機 Worker + DO）。共 38 項。
+  - GitHub Actions：typecheck、lint、test、兩個 build。在乾淨的 checkout 本機照步驟跑過；GitHub 上實際執行未驗證（分支尚未 push）。
+  - **未做**：瀏覽器 E2E（Playwright 開兩個 context 測真正的 WebRTC 與 UI）。
+- **原本狀態**：沒有任何測試。
 - **修改原因**：連線流程容易因小改動而壞掉，目前只能手動測。
 - **預期收益**：P0 修正不會再退化。
 - **主要模組**：
@@ -224,7 +235,8 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 
 #### P1-6 修復 lint
 
-- **目前狀態**：B5。
+- **目前狀態**：✅ 2026-12-10 完成。ESLint 9 flat config（`apps/web/eslint.config.mjs`，`next/core-web-vitals` + `next/typescript`），`npm run lint` 用 ESLint CLI、`--max-warnings 0`。原本的 2 個警告都是刻意的寫法，加上註解說明後關閉。
+- **原本狀態**：B5。
 - **修改原因**：沒有靜態檢查。
 - **預期收益**：抓到 React hooks 相依、未使用變數等問題。
 - **主要模組**：`apps/web/package.json`、新增 ESLint flat config（`next lint` 已 deprecated，改用 ESLint CLI）。
@@ -327,6 +339,15 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 - **實現難度**：低。
 - **技術風險**：低。
 
+#### P1-15 升級到 Next.js 16（剩下的 npm audit 警告）
+
+- **目前狀態**：未實現。2026-12-10 用 `npm audit fix`（不跨大版本）把 Next 升到 15.5.29、wrangler 升到 4.172.1，修掉大部分警告；剩下 Next 15 內建的 `postcss`（high）要 Next 16 才能修。
+- **修改原因**：公開前把已知漏洞清掉。
+- **實際風險**：低。PostCSS 只在 build 時處理專案自己的 CSS，不處理使用者送來的內容。
+- **主要模組**：`apps/web`（`next`、`eslint-config-next`），可能要調整設定或 lint 規則。
+- **實現難度**：低～中（大版本升級，要看 breaking changes）。
+- **技術風險**：中。升級後要重跑全部測試與手動驗證清單。
+
 ### P2：改善體驗與擴展場景
 
 | 項目 | 目前狀態 | 原因與收益 | 主要模組 | 難度 | 風險 |
@@ -368,10 +389,10 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 | A. 傳輸可靠 | P1-3 傳輸完成確認（ACK） | ✅ 已完成 | 「完成」要代表對方真的收到 |
 | | P1-10 單檔上限提高到 100MB | ✅ 已完成 | 專案擁有者的需求 |
 | | P1-9 `disconnected` 寬限期 | ✅ 已完成 | 手機切換網路時不要立刻失敗 |
-| B. 自動化測試 | P1-5 測試與 CI（先把現有的 signaling 測試腳本納入專案） | 必要 | 之後改 signaling 防護時可以確認沒有改壞 |
-| | P1-6 修復 lint | 建議 | 基本的靜態檢查 |
-| C. Signaling 防護 | P1-1 Origin 檢查與 rate limit | 必要 | 防止盜用、暴力猜房號、用光免費額度 |
-| | P1-2 限制加入請求的騷擾與佔位 | 必要 | 防止有人讓房間一直 `room-busy` |
+| B. 自動化測試 | P1-5 測試與 CI（先把現有的 signaling 測試腳本納入專案） | 🟡 單元 / 整合測試與 CI 已完成，瀏覽器 E2E 未做 | 之後改 signaling 防護時可以確認沒有改壞 |
+| | P1-6 修復 lint | ✅ 已完成 | 基本的靜態檢查 |
+| C. Signaling 防護 | P1-1 Origin 檢查與 rate limit | 🟡 已實作，待部署 | 防止盜用、暴力猜房號、用光免費額度 |
+| | P1-2 限制加入請求的騷擾與佔位 | 🟡 已實作，待部署 | 防止有人讓房間一直 `room-busy` |
 | D. 使用者體驗 | P1-14 介面文案整理 | 必要 | 陌生使用者要看得懂 |
 | | P2-1「離開房間」按鈕 | ✅ 已實作 | 不用重新整理才能結束 |
 | | P2-3 剪貼簿失敗處理 | ✅ 已實作 | 複製失敗時有提示 |

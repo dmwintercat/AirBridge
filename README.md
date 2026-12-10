@@ -77,8 +77,10 @@ The web app reads the signaling URL from `NEXT_PUBLIC_SIGNALING_URL` (default `w
 | `npm run typecheck` | `tsc --noEmit` for the web app and the Worker |
 | `npm run build:web` | Production build of the web app |
 | `npm run build:signaling` | `wrangler deploy --dry-run` (bundles, does not deploy) |
+| `npm run lint` | ESLint for the web app (no warnings allowed) |
+| `npm test` | Vitest: shared helpers, the DataChannel protocol, and signaling integration tests (starts a local Worker) |
 
-`npm run lint:web` is currently not usable (no ESLint config), and there are no automated tests yet.
+GitHub Actions runs typecheck, lint, tests and both builds on every push and pull request. There are no browser end-to-end tests; WebRTC and phones are still tested by hand.
 
 ## Deployment
 
@@ -90,9 +92,9 @@ Details and current limitations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md
 ## Known limitations
 
 - Two devices per room only
-- Files up to 100 MB, held fully in memory on the receiving side (iPhone Safari at 100 MB is not yet verified)
+- Files up to 100 MB, held fully in memory on the receiving side
 - No TURN fallback
-- No origin check or rate limiting on the signaling server yet
+- The signaling server only accepts browsers from the origins listed in `apps/signaling/wrangler.toml` (`ALLOWED_ORIGINS`) and rate-limits connections per IP; update the list if you host the web app elsewhere
 
 ## Documentation
 

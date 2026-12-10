@@ -121,8 +121,9 @@ AirBridge 是一個在瀏覽器裡運作的點對點（P2P）傳輸工具，目�
 | 伺服器不保存訊息或檔案 | ✅（程式碼） | DO 只在記憶體保存房間狀態；alarm 存在 DO storage |
 | 加入需建立者確認 + 裝置代號核對 | ✅ | |
 | 房號暴露窗口：等待中 5 分鐘 | 🟡 | |
-| Signaling 訊息大小上限 64K 字元、註冊逾時 10 秒 | 🟡 | 程式碼存在，未驗證 |
-| Origin 檢查、依 IP 的 rate limit | ⬜ | |
+| Signaling 訊息大小上限 64K 字元、註冊逾時 10 秒 | 🟡 | 程式碼存在，未驗證（整合測試沒有涵蓋） |
+| Origin 檢查、依 IP 的 rate limit | 🟡 | 2026-12-10 實作（ROADMAP P1-1）：Origin 白名單、每個 IP 每 60 秒 30 條連線、每條連線 10 秒 100 則訊息。本機整合測試通過；**尚未部署到 Cloudflare**，正式環境的 Rate Limiting binding 未驗證 |
+| 加入請求騷擾限制 | 🟡 | 2026-12-10 實作（ROADMAP P1-2）：逾時也計入拒絕次數，累計 3 次關閉房間。拒絕的情境有整合測試；逾時的情境要等 3 分鐘，只做程式碼檢查。尚未部署 |
 | 端對端身分驗證（例如比對 DTLS fingerprint） | ⬜ | 裝置代號只來自 peerId，無法防止 signaling 伺服器本身做中間人 |
 
 ### 4.6 支援環境
@@ -145,7 +146,7 @@ AirBridge 是一個在瀏覽器裡運作的點對點（P2P）傳輸工具，目�
 
 - 核心的「建房 → 確認加入 → P2P 連線 → 傳文字 / 檔案」流程在單機環境可以正常運作。
 - 2026-12-07 修正了 P0-1～P0-7（重新配對、連線狀態、建立者離開、hydration、協商錯誤處理、接收端驗證、Object URL 釋放），已在本機驗證，**已於 2026-12-07 部署**。
-- 沒有自動化測試、沒有 CI、lint 腳本無法執行。
+- 2026-12-10 起有自動化測試（Vitest，38 項：shared、DataChannel 協定、signaling 整合）、ESLint 與 GitHub Actions CI。沒有瀏覽器 E2E，真正的 WebRTC 與手機仍靠手動驗證。CI 在 GitHub 上實際執行未驗證（分支尚未 push）。
 - 已部署：前端在 Vercel（`https://airbridge-jade.vercel.app`），signaling 在 Cloudflare Workers。2026-12-07 部署了 `six-digit-room-code` 分支，線上驗證到文字傳送；部署步驟與設定見 [DEVELOPMENT.md](DEVELOPMENT.md) 第 7 節。
 - 沒有 TURN，跨網路成功率無法保證。
 

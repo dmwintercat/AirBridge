@@ -7,8 +7,8 @@
 | 層 | 技術 | 版本（`package-lock.json` 實際安裝版本） |
 | --- | --- | --- |
 | 語言 | TypeScript（strict） | 5.9.3 |
-| 前端框架 | Next.js App Router + React | Next 15.5.14、React 19.2.4 |
-| Signaling | Cloudflare Workers + Durable Objects | Wrangler 4.77.0、`@cloudflare/workers-types` 4.20260317.1 |
+| 前端框架 | Next.js App Router + React | Next 15.5.29、React 19.2.4 |
+| Signaling | Cloudflare Workers + Durable Objects | Wrangler 4.172.1、`@cloudflare/workers-types` 4.20260317.1 |
 | P2P 傳輸 | 瀏覽器原生 WebRTC `RTCPeerConnection` + `RTCDataChannel` | — |
 | NAT 穿透 | Google 公開 STUN（`stun.l.google.com:19302`、`stun1…`） | — |
 | 套件管理 | npm workspaces | — |
@@ -184,9 +184,13 @@ sequenceDiagram
 `apps/signaling/src/index.ts`：
 
 - Worker 入口與 DO 都會用 `isValidRoomCode()` 檢查房號必須是 6 位數字，否則回 400。
+- **Origin 白名單**（2026-12-10 起，ROADMAP P1-1）：請求帶有 `Origin` 而且不在 `ALLOWED_ORIGINS`（`wrangler.toml` 的 `[vars]`，逗號分隔）裡就回 403。沒帶 `Origin` 的請求放行（非瀏覽器客戶端可以任意偽造 Origin，交給頻率限制處理）。
+- **連線頻率限制**（P1-1）：Worker 入口用 Cloudflare Rate Limiting binding `CONNECT_RATE_LIMITER`，以 `CF-Connecting-IP` 為 key，每 60 秒最多 30 條連線。超過時仍接受 WebSocket，但立刻送出 `room:error`（`rate-limited`）再關閉，讓前端能顯示原因。IP 只交給計數器，程式不記錄。
+- **訊息頻率限制**（P1-1）：每條連線 10 秒內超過 100 則訊息（`MAX_MESSAGES_PER_WINDOW`）就回 `rate-limited` 並斷線。
 - 連上 WebSocket 後 10 秒內沒有送 `room:create` / `room:join` 就斷線（`REGISTER_TIMEOUT_MS`）。
 - 單則訊息超過 64K 字元（`MAX_SIGNALING_MESSAGE_CHARS`）就斷線。
 - `join:decision` 只接受建立者那條連線送出的。
+- 被拒絕**或逾時**的加入請求累計達 `MAX_JOIN_REJECTIONS`（3 次）就關閉房間，建立者收到 `room-locked`。逾時也計入是 2026-12-10 起的行為（ROADMAP P1-2），避免有人一直送請求讓房間停在 `room-busy`。
 - `signal:*` 的寄件者以 `getPeerIdBySocket(socket)` 為準；訊息內的 `fromPeerId` 不一致就回 `forbidden`。
 - `touch()` 只在真正有活動時更新（建立、核准、轉送、離開），失敗的加入嘗試不會延長房間壽命。
 

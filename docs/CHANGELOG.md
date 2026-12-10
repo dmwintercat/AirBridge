@@ -4,6 +4,16 @@
 
 ## [未發布] — `six-digit-room-code` 分支
 
+### 2026-12-10 — 相依升級、lint、自動化測試、CI、signaling 防護（ROADMAP P1-1、P1-2、P1-5、P1-6）
+
+- **相依升級**：`npm audit fix`（不跨大版本）：Next 15.5.14 → 15.5.29、wrangler 4.77.0 → 4.172.1。剩下 Next 15 內建 `postcss` 的警告要升級 Next 16，列為 ROADMAP P1-15。
+- **Lint（P1-6）**：改用 ESLint 9 CLI + Next 官方規則，`npm run lint` 不允許警告。
+- **自動化測試（P1-5）**：Vitest，根目錄 `npm test`，38 項：shared 純函式、DataChannel 協定（假 DataChannel）、signaling 整合測試（本機啟動 Worker + DO）。原本暫存區的 signaling 測試腳本的情境都已搬進來。沒有瀏覽器 E2E。
+- **CI**：GitHub Actions 跑 typecheck、lint、test、兩個 build。
+- **Signaling 防護（P1-1）**：Origin 白名單、每個 IP 每 60 秒最多 30 條連線（Cloudflare Rate Limiting binding）、每條連線 10 秒最多 100 則訊息；新錯誤代碼 `rate-limited`。
+- **加入請求騷擾（P1-2）**：加入請求逾時也計入拒絕次數，累計 3 次關閉房間。
+- 驗證：typecheck、lint、test、`build:web`、`build:signaling` 通過；另外在乾淨的 checkout 照 CI 步驟本機跑過一次。CI 在 GitHub 上實際執行未驗證（未 push）。**尚未部署**；signaling 防護部署後的實際行為未驗證。
+
 ### 2026-12-10 — 離開房間、QR Code、複製失敗提示、清除紀錄
 
 - **P2-1「離開房間」按鈕**：通知對方後回到初始畫面；有傳輸進行中時先確認。

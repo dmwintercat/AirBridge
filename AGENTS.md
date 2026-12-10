@@ -33,10 +33,13 @@ npm run dev:web            # next dev，localhost:3000
 npm run typecheck          # web + signaling 的 tsc --noEmit
 npm run build:web          # next build
 npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
+npm run lint               # ESLint（apps/web），--max-warnings 0
+npm test                   # Vitest：shared、DataChannel 協定、signaling 整合測試（自動啟動本機 Worker）
 ```
 
-- `npm run lint:web` 目前**無法使用**（沒有 ESLint 設定，會跳出互動精靈），不要在自動化流程中執行。
-- 專案**沒有自動化測試**。修改後至少跑 `typecheck`、`build:web`、`build:signaling`，連線相關修改要照 `docs/DEVELOPMENT.md` 的手動驗證清單測試。
+- 自動化測試涵蓋 shared 純函式、`DataChannelProtocol`（用假的 DataChannel）與 signaling（用 `unstable_startWorker` 啟動真的 Worker + DO）。**沒有**瀏覽器 E2E：真正的 WebRTC 連線、UI 與手機仍要照 `docs/DEVELOPMENT.md` 的手動驗證清單測試。
+- 修改協定或 signaling 時，要同時新增 / 更新對應的測試。
+- GitHub Actions（`.github/workflows/ci.yml`）在 push / PR 時跑 typecheck、lint、test 與兩個 build；不會部署。
 
 ## 必須遵守的規則
 
@@ -67,10 +70,12 @@ npm run build:signaling    # wrangler deploy --dry-run（不會真的部署）
 - **部署**：前端在 Vercel（CLI 手動部署，沒有連 GitHub），signaling 在 Cloudflare Workers。Vercel 指令一定要在**專案根目錄**執行；Vercel 專案的 Root Directory 是 `apps/web`、Install Command 是 `cd ../.. && npm install`，改掉會讓 build 找不到 `@airbridge/shared`。完整步驟與遇過的問題見 `docs/DEVELOPMENT.md` 第 7 節。
 - **部署是對外動作**：執行 `wrangler deploy` 或 `vercel deploy --prod` 前要先取得使用者同意。登入（`wrangler login`、`vercel login`）需要使用者在瀏覽器授權。
 - signaling 協定改版時，前端和 signaling 要一起部署，否則線上舊前端會連不上。
+- **前端網址改了（例如自訂網域）要更新 `apps/signaling/wrangler.toml` 的 `ALLOWED_ORIGINS` 並重新部署 signaling**，否則瀏覽器會被 Origin 檢查擋下（403）。
+- signaling 以 IP 做頻率限制（`CONNECT_RATE_LIMITER`），IP 只當計數用的 key，**不要**記錄或保存。
 
 ## 完成一項修改前的檢查
 
-- [ ] `npm run typecheck` 通過
+- [ ] `npm run typecheck`、`npm run lint`、`npm test` 通過
 - [ ] `npm run build:web` 與 `npm run build:signaling` 通過
 - [ ] 連線 / 傳輸相關：完成手動驗證清單
 - [ ] 修改了行為或協定：同步更新 `docs/ARCHITECTURE.md`、`docs/PROJECT_OVERVIEW.md` 的狀態表、`docs/ROADMAP.md`

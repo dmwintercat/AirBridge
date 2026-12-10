@@ -87,14 +87,33 @@ npm --workspace @airbridge/signaling run dev -- --ip 0.0.0.0
 | --- | --- | --- |
 | `npm run typecheck` | 依序對 `@airbridge/web`、`@airbridge/signaling` 執行 `tsc --noEmit` | ✅ 通過 |
 | `npm run build:web` | `next build`，同時做型別檢查 | ✅ 通過 |
-| `npm run build:signaling` | `wrangler deploy --dry-run`：只打包、不部署 | ✅ 通過（打包後約 12.4 KiB） |
-| `npm run lint:web` | `next lint` | ❌ **無法使用**：專案沒有 ESLint 設定與相依，指令會跳出互動式設定精靈，非互動環境會直接失敗。`next lint` 在 Next.js 15.5 也已標示為 deprecated |
-| 單元 / 整合 / E2E 測試 | — | ⬜ **專案目前沒有任何自動化測試**，也沒有 `test` 腳本或 CI |
+| `npm run build:signaling` | `wrangler deploy --dry-run`：只打包、不部署 | ✅ 通過（打包後約 14.9 KiB） |
+| `npm run lint`（= `lint:web`） | ESLint CLI + `next/core-web-vitals`、`next/typescript`，`--max-warnings 0` | ✅ 通過（2026-12-10 起，ROADMAP P1-6）。`next build` 偵測到 ESLint 後也會在建置時檢查 |
+| `npm test` | Vitest（根目錄 `vitest.config.mts`） | ✅ 38 項通過（2026-12-10，ROADMAP P1-5），約 3～4 秒 |
+| 瀏覽器 E2E | — | ⬜ 沒有：真正的 WebRTC 連線、UI、手機仍靠手動驗證清單 |
+
+`npm test` 包含三組測試：
+
+| 檔案 | 測什麼 |
+| --- | --- |
+| `packages/shared/src/index.test.ts` | 房號產生 / 驗證 / 正規化、顯示用工具 |
+| `apps/web/lib/webrtc/data-channel-protocol.test.ts` | 用模擬 `bufferedAmount` 的假 DataChannel 接起兩端：文字與檔案傳輸、ACK、重複傳同一個檔案、兩端大小檢查、同時接收總量上限、格式錯誤、接收端中止、ACK 逾時、傳送中斷線、`peer-leaving`、釋放 Object URL |
+| `apps/signaling/test/signaling.test.ts` | 用 wrangler 的 `unstable_startWorker` 在本機啟動 Worker + Durable Object，以 WebSocket 測配對、權限檢查、離開與關閉房間、房間鎖定、Origin 白名單、IP 頻率限制、訊息灌爆防護。不需要 Cloudflare 帳號 |
+
+**CI：** `.github/workflows/ci.yml` 在 push 與 PR 時依序執行 `npm ci`、typecheck、lint、test、`build:web`、`build:signaling`（Node 24，與 Vercel 一致），不會部署。2026-12-10 在乾淨的 checkout 照同樣步驟本機跑過一次並通過；**GitHub 上實際執行未驗證**（分支尚未 push）。
 
 建議每次修改後至少執行：
 
 ```bash
 npm run typecheck
+```
+
+```bash
+npm run lint
+```
+
+```bash
+npm test
 ```
 
 ```bash
@@ -107,7 +126,7 @@ npm run build:signaling
 
 ### 手動驗證清單
 
-沒有自動化測試之前，修改連線或傳輸相關程式後請手動確認：
+自動化測試不包含瀏覽器與真正的 WebRTC，修改連線、傳輸或畫面後請手動確認：
 
 - [ ] 建立房間 → 另一分頁加入 → 允許 → 兩邊顯示「P2P 已連線」
 - [ ] 傳文字，對方收到
@@ -220,7 +239,8 @@ npx vercel@latest deploy --prod --yes
 ### 7.4 目前的部署限制
 
 - 沒有 TURN：跨網路、行動網路、企業 / 校園網路可能連不上。
-- Signaling 沒有 Origin 檢查與 rate limit，部署後任何網站都可以使用你的 Worker。
+- Signaling 只接受 `ALLOWED_ORIGINS`（`apps/signaling/wrangler.toml` 的 `[vars]`）裡的網站連線，並限制同一個 IP 每 60 秒最多 30 條連線（`[[ratelimits]]`）。換前端網址時要更新白名單並重新部署 signaling。沒帶 Origin 的程式連線不會被白名單擋下，只受頻率限制。
+- Cloudflare 的 Rate Limiting 計數是每個資料中心各自計算、最終一致，不是精確的全域上限（Cloudflare 文件的說明）；它的目的是讓濫用變慢，不是精確計費。
 - Durable Object 使用一般 WebSocket API，連線期間 DO 會持續計費（量小時影響不大）。
 - 正式環境前端必須是 HTTPS，否則剪貼簿等 API 無法使用。
 
