@@ -12,7 +12,8 @@
 - **CI**：GitHub Actions 跑 typecheck、lint、test、兩個 build。
 - **Signaling 防護（P1-1）**：Origin 白名單、每個 IP 每 60 秒最多 30 條連線（Cloudflare Rate Limiting binding）、每條連線 10 秒最多 100 則訊息；新錯誤代碼 `rate-limited`。
 - **加入請求騷擾（P1-2）**：加入請求逾時也計入拒絕次數，累計 3 次關閉房間。
-- 驗證：typecheck、lint、test、`build:web`、`build:signaling` 通過；另外在乾淨的 checkout 照 CI 步驟本機跑過一次。CI 在 GitHub 上實際執行未驗證（未 push）。**尚未部署**；signaling 防護部署後的實際行為未驗證。
+- 驗證：typecheck、lint、test、`build:web`、`build:signaling` 通過；另外在乾淨的 checkout 照 CI 步驟本機跑過一次。CI 在 GitHub 上實際執行未驗證（未 push）。
+- **部署**：2026-12-10 已部署：正式環境 Origin 檢查已確認（其他網站 403、正式網址 101），正式網址兩分頁傳 5MB 成功。正式環境的 IP 頻率限制、訊息灌爆防護未實測（只有本機整合測試）；iPhone 手動測試待進行。
 
 ### 2026-12-10 — 離開房間、QR Code、複製失敗提示、清除紀錄
 
