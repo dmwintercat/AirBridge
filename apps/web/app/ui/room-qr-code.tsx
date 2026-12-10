@@ -4,11 +4,13 @@ import qrcode from "qrcode-generator";
 interface RoomQrCodeProps {
   // 要編進 QR Code 的分享連結。
   value: string;
+  // 給螢幕閱讀器的說明文字（依目前語言傳入）。
+  label: string;
 }
 
 // 把分享連結畫成 QR Code，讓手機用相機掃描就能打開並加入房間。
 // 使用 qrcode-generator 計算黑白格子，再自己用 SVG 畫出來，不使用 innerHTML。
-export function RoomQrCode({ value }: RoomQrCodeProps) {
+export function RoomQrCode({ value, label }: RoomQrCodeProps) {
   const { size, path } = useMemo(() => {
     // typeNumber 0 代表依內容長度自動選擇大小；錯誤更正等級 M 可以容忍約 15% 的污損。
     const qr = qrcode(0, "M");
@@ -39,7 +41,7 @@ export function RoomQrCode({ value }: RoomQrCodeProps) {
       className="room-qr-code"
       viewBox={`${-margin} ${-margin} ${viewSize} ${viewSize}`}
       role="img"
-      aria-label="加入房間的 QR Code"
+      aria-label={label}
       shapeRendering="crispEdges"
     >
       <rect x={-margin} y={-margin} width={viewSize} height={viewSize} fill="#ffffff" />

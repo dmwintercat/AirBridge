@@ -1,4 +1,5 @@
 ﻿import type { Dispatch, SetStateAction } from "react";
+import { isMessageKey, type MessageKey, type MessageParams } from "../i18n";
 import {
   BUFFERED_AMOUNT_HIGH_WATER_MARK,
   BUFFERED_AMOUNT_LOW_THRESHOLD,
@@ -8,7 +9,6 @@ import {
   MAX_FILE_SIZE_BYTES,
   clampProgress,
   createTransferId,
-  formatBytes,
   isImageMimeType,
   type DataChannelControlMessage,
   type FileMetaMessage,
@@ -108,7 +108,8 @@ function parseControlMessage(data: string): DataChannelControlMessage | null {
 
 interface ProtocolOptions {
   onTransferItemsChange: Dispatch<SetStateAction<TransferItem[]>>;
-  onError: (message: string) => void;
+  // 錯誤只傳文案代碼（見 lib/i18n.ts），由畫面依語言翻譯。
+  onError: (key: MessageKey, params?: MessageParams) => void;
   // 對方送來 peer-leaving：對方的頁面正在關閉。
   onPeerLeaving: () => void;
 }
@@ -205,7 +206,8 @@ export class DataChannelProtocol {
     const item: TransferItem = {
       id: transferId,
       kind: "text",
-      name: "文字訊息",
+      // 文字訊息沒有檔名；畫面會依語言顯示「文字訊息」。
+      name: "",
       size: new Blob([text]).size,
       mimeType: "text/plain",
       direction: "send",
@@ -230,7 +232,7 @@ export class DataChannelProtocol {
     this.ensureChannelReady();
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      throw new Error(`檔案超過 ${formatBytes(MAX_FILE_SIZE_BYTES)} 上限。`);
+      throw new Error("transfer.tooLarge" satisfies MessageKey);
     }
 
     const transferId = createTransferId();
@@ -263,11 +265,11 @@ export class DataChannelProtocol {
     const channel = this.channel as RTCDataChannel;
     const assertChannelStillOpen = () => {
       if (this.abortedOutgoing.has(transferId)) {
-        throw new Error(`對方停止接收 ${file.name}。`);
+        throw new Error("transfer.peerStopped" satisfies MessageKey);
       }
 
       if (this.channel !== channel || channel.readyState !== "open") {
-        throw new Error(`連線中斷，${file.name} 沒有傳完。`);
+        throw new Error("transfer.interrupted" satisfies MessageKey);
       }
     };
 
@@ -311,10 +313,11 @@ export class DataChannelProtocol {
     } catch (error) {
       // 對方主動拒絕時，列表上已經顯示對方給的原因，不要再蓋掉。
       if (!this.abortedOutgoing.has(transferId)) {
-        const message = error instanceof Error ? error.message : "檔案傳送失敗。";
+        const thrown = error instanceof Error ? error.message : "";
+        const message: MessageKey = isMessageKey(thrown) ? thrown : "error.sendFileFailed";
         this.updateItem(transferId, { status: "failed", errorMessage: message });
         // 我方中途放棄時通知接收端，讓對方的項目也顯示失敗，不會一直停在 receiving。
-        this.sendTransferError(transferId, `傳送端中止：${message}`);
+        this.sendTransferError(transferId, message);
       }
 
       this.abortedOutgoing.delete(transferId);
@@ -322,7 +325,7 @@ export class DataChannelProtocol {
     }
   }
 
-  markAllPendingAsFailed(message: string): void {
+  markAllPendingAsFailed(message: MessageKey): void {
     this.updateItems((items) =>
       items.map((item) =>
         item.status === "sending" || item.status === "confirming" || item.status === "receiving"
@@ -341,7 +344,7 @@ export class DataChannelProtocol {
       const message = parseControlMessage(data);
 
       if (!message) {
-        this.options.onError("收到格式不正確的傳輸訊息，已忽略。");
+        this.options.onError("error.malformedMessage");
         return;
       }
 
@@ -355,7 +358,7 @@ export class DataChannelProtocol {
           {
             id: message.transferId,
             kind: "text",
-            name: "文字訊息",
+            name: "",
             size: new Blob([message.text]).size,
             mimeType: "text/plain",
             direction: "receive",
@@ -372,17 +375,17 @@ export class DataChannelProtocol {
       if (message.type === "file-meta") {
         // 傳送端也會檢查大小，但接收端不能只相信對方：超過上限、負數或重複的傳輸都直接拒絕。
         if (message.size < 0 || message.size > MAX_FILE_SIZE_BYTES) {
-          this.rejectIncoming(message.transferId, message.name, "對方傳來的檔案超過大小上限，已拒絕接收。");
+          this.rejectIncoming(message.transferId, message.name, "transfer.rejectedTooLarge");
           return;
         }
 
         if (this.incomingTransfers.has(message.transferId)) {
-          this.options.onError("收到重複的傳輸編號，已忽略。");
+          this.options.onError("error.duplicateTransfer");
           return;
         }
 
         if (this.incomingTransfers.size >= MAX_CONCURRENT_INCOMING_TRANSFERS) {
-          this.rejectIncoming(message.transferId, message.name, "同時接收的檔案太多，已拒絕接收。");
+          this.rejectIncoming(message.transferId, message.name, "transfer.rejectedConcurrent");
           return;
         }
 
@@ -393,11 +396,7 @@ export class DataChannelProtocol {
         }
 
         if (incomingBytes + message.size > MAX_CONCURRENT_INCOMING_BYTES) {
-          this.rejectIncoming(
-            message.transferId,
-            message.name,
-            `同時接收的檔案總大小超過 ${formatBytes(MAX_CONCURRENT_INCOMING_BYTES)}，請等前一個檔案收完再傳。`
-          );
+          this.rejectIncoming(message.transferId, message.name, "transfer.rejectedConcurrent");
           return;
         }
 
@@ -436,9 +435,8 @@ export class DataChannelProtocol {
 
         // 收到的位元組數必須剛好等於 file-meta 宣告的大小，否則檔案不完整。
         if (transfer.receivedBytes !== transfer.item.size) {
-          const reason = `檔案不完整（收到 ${transfer.receivedBytes} / ${transfer.item.size} bytes）。`;
-          this.updateItem(message.transferId, { status: "failed", errorMessage: reason });
-          this.sendTransferError(message.transferId, `接收端：${reason}`);
+          this.updateItem(message.transferId, { status: "failed", errorMessage: "transfer.incomplete" });
+          this.sendTransferError(message.transferId, "transfer.incomplete");
           return;
         }
 
@@ -479,9 +477,10 @@ export class DataChannelProtocol {
         this.abortedOutgoing.add(message.transferId);
         this.clearPendingAck(message.transferId);
         this.incomingTransfers.delete(message.transferId);
+        // 對方傳來的是文案代碼（雙方各自用自己的語言顯示）；不認得的代碼（例如舊版前端傳來的中文）顯示通用訊息。
         this.updateItem(message.transferId, {
           status: "failed",
-          errorMessage: message.message
+          errorMessage: isMessageKey(message.message) ? message.message : "transfer.failedGeneric"
         });
       }
 
@@ -493,7 +492,7 @@ export class DataChannelProtocol {
 
     if (!transfer) {
       if (!this.rejectedIncoming.has(transferId)) {
-        this.options.onError("收到未知 transferId 的 chunk。");
+        this.options.onError("error.unknownChunk");
       }
       return;
     }
@@ -504,9 +503,9 @@ export class DataChannelProtocol {
       this.rejectedIncoming.add(transferId);
       this.updateItem(transferId, {
         status: "failed",
-        errorMessage: "收到的資料超過宣告的檔案大小，已停止接收。"
+        errorMessage: "transfer.oversized"
       });
-      this.sendTransferError(transferId, "接收端收到的資料超過宣告的檔案大小。");
+      this.sendTransferError(transferId, "transfer.oversized");
       return;
     }
 
@@ -563,7 +562,7 @@ export class DataChannelProtocol {
   }
 
   // 拒絕對方的檔案：在列表上顯示失敗，並通知傳送端。
-  private rejectIncoming(transferId: string, name: string, reason: string): void {
+  private rejectIncoming(transferId: string, name: string, reason: MessageKey): void {
     this.rejectedIncoming.add(transferId);
     this.updateItems((items) => [
       {
@@ -583,7 +582,8 @@ export class DataChannelProtocol {
     this.sendTransferError(transferId, reason);
   }
 
-  private sendTransferError(transferId: string, message: string): void {
+  // message 傳的是文案代碼，對方收到後用自己的語言顯示。
+  private sendTransferError(transferId: string, message: MessageKey): void {
     this.sendControl({ type: "transfer-error", transferId, message });
   }
 
@@ -608,7 +608,7 @@ export class DataChannelProtocol {
       this.updateItems((items) =>
         items.map((item) =>
           item.id === transferId && item.status === "confirming"
-            ? { ...item, status: "failed", errorMessage: "對方沒有在時間內確認收到，可能沒有收到完整檔案。" }
+            ? { ...item, status: "failed", errorMessage: "transfer.ackTimeout" }
             : item
         )
       );
@@ -648,14 +648,14 @@ export class DataChannelProtocol {
       this.updateItem(oldest.transferId, {
         previewUrl: undefined,
         downloadUrl: undefined,
-        errorMessage: "為了節省記憶體已釋放這個檔案；如果還需要，請對方重新傳送。"
+        errorMessage: "transfer.released"
       });
     }
   }
 
   private ensureChannelReady(): void {
     if (!this.channel || this.channel.readyState !== "open") {
-      throw new Error("DataChannel 尚未連線完成。");
+      throw new Error("error.channelNotReady" satisfies MessageKey);
     }
   }
 

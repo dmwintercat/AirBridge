@@ -6,14 +6,16 @@ import {
   type SignalingClientMessage,
   type TransferItem
 } from "@airbridge/shared";
+import { isMessageKey, type MessageKey, type MessageParams } from "../i18n";
 import { DataChannelProtocol } from "./data-channel-protocol";
 
 interface AirBridgePeerOptions {
   peerId: string;
   onSignal: (message: SignalingClientMessage) => void;
-  onConnectionStageChange: (stage: ConnectionStage, message: string) => void;
+  // 狀態說明與錯誤都只傳文案代碼（見 lib/i18n.ts），由畫面依語言翻譯。
+  onConnectionStageChange: (stage: ConnectionStage, message: MessageKey) => void;
   onTransferItemsChange: Dispatch<SetStateAction<TransferItem[]>>;
-  onError: (message: string) => void;
+  onError: (key: MessageKey, params?: MessageParams) => void;
   // 對方透過 DataChannel 通知它的頁面正在關閉。
   onRemotePeerLeaving: () => void;
 }
@@ -139,7 +141,8 @@ export class AirBridgePeer {
     try {
       await this.protocol.sendText(text);
     } catch (error) {
-      this.options.onError(error instanceof Error ? error.message : "文字傳送失敗。");
+      const key = error instanceof Error ? error.message : "";
+      this.options.onError(isMessageKey(key) ? key : "error.sendTextFailed");
     }
   }
 
@@ -147,7 +150,8 @@ export class AirBridgePeer {
     try {
       await this.protocol.sendFile(file);
     } catch (error) {
-      this.options.onError(error instanceof Error ? error.message : "檔案傳送失敗。");
+      const key = error instanceof Error ? error.message : "";
+      this.options.onError(isMessageKey(key) ? key : "error.sendFileFailed");
     }
   }
 
@@ -166,7 +170,7 @@ export class AirBridgePeer {
     this.protocol.releaseTransfers(transferIds);
   }
 
-  markAllPendingAsFailed(message: string): void {
+  markAllPendingAsFailed(message: MessageKey): void {
     this.protocol.markAllPendingAsFailed(message);
   }
 
@@ -216,9 +220,9 @@ export class AirBridgePeer {
 
         if (this.channel?.readyState === "open") {
           // 短暫中斷後恢復：DataChannel 還開著，就回到可傳送狀態。
-          this.options.onConnectionStageChange("webrtc-connected", "P2P 連線已恢復，可以繼續傳輸。");
+          this.options.onConnectionStageChange("webrtc-connected", "peer.restored");
         } else {
-          this.options.onConnectionStageChange("webrtc-connecting", "P2P 網路已接通，正在開啟 DataChannel。");
+          this.options.onConnectionStageChange("webrtc-connecting", "peer.networkUp");
         }
       }
 
@@ -230,7 +234,7 @@ export class AirBridgePeer {
 
       // failed 代表瀏覽器已經放棄這條連線，不會再自己恢復。
       if (state === "failed") {
-        this.failConnection("WebRTC 連線失敗或中斷，請重試。", "WebRTC 連線中斷。");
+        this.failConnection("peer.failed", "transfer.connectionLost");
       }
     });
 
@@ -240,12 +244,12 @@ export class AirBridgePeer {
       }
 
       if (connection.connectionState === "connecting" && this.channel?.readyState !== "open") {
-        this.options.onConnectionStageChange("webrtc-connecting", "正在建立 P2P 連線。");
+        this.options.onConnectionStageChange("webrtc-connecting", "peer.connecting");
       }
 
       if (connection.connectionState === "failed") {
         this.clearDisconnectTimer();
-        this.options.onConnectionStageChange("webrtc-failed", "P2P 連線失敗，可能是 NAT 或防火牆限制。");
+        this.options.onConnectionStageChange("webrtc-failed", "peer.natFailed");
       }
     });
 
@@ -271,7 +275,7 @@ export class AirBridgePeer {
 
     const handleOpen = () => {
       if (isCurrentChannel()) {
-        this.options.onConnectionStageChange("webrtc-connected", "DataChannel 已開啟，可以開始傳輸。");
+        this.options.onConnectionStageChange("webrtc-connected", "peer.channelOpen");
       }
     };
 
@@ -287,8 +291,8 @@ export class AirBridgePeer {
         return;
       }
 
-      this.options.onConnectionStageChange("webrtc-failed", "DataChannel 已關閉。");
-      this.protocol.markAllPendingAsFailed("DataChannel 已關閉。");
+      this.options.onConnectionStageChange("webrtc-failed", "peer.channelClosed");
+      this.protocol.markAllPendingAsFailed("transfer.connectionLost");
     });
 
     channel.addEventListener("error", () => {
@@ -296,8 +300,8 @@ export class AirBridgePeer {
         return;
       }
 
-      this.options.onError("DataChannel 發生錯誤。");
-      this.protocol.markAllPendingAsFailed("DataChannel 發生錯誤。");
+      this.options.onError("error.channelError");
+      this.protocol.markAllPendingAsFailed("transfer.connectionLost");
     });
   }
 
@@ -307,10 +311,8 @@ export class AirBridgePeer {
       return;
     }
 
-    this.options.onConnectionStageChange(
-      "webrtc-reconnecting",
-      `網路暫時中斷，正在等待恢復（最多 ${Math.round(ICE_DISCONNECTED_GRACE_MS / 1000)} 秒）…`
-    );
+    // 文案裡的秒數由 lib/i18n.ts 依 ICE_DISCONNECTED_GRACE_MS 自動帶入。
+    this.options.onConnectionStageChange("webrtc-reconnecting", "peer.reconnecting");
 
     this.disconnectTimer = setTimeout(() => {
       this.disconnectTimer = null;
@@ -320,10 +322,7 @@ export class AirBridgePeer {
         return;
       }
 
-      this.failConnection(
-        "網路中斷太久，P2P 連線已失敗，請重新建立或加入房間。",
-        "網路中斷太久，傳輸未完成。"
-      );
+      this.failConnection("peer.disconnectedTooLong", "transfer.disconnectedTooLong");
     }, ICE_DISCONNECTED_GRACE_MS);
   }
 
@@ -334,7 +333,7 @@ export class AirBridgePeer {
     }
   }
 
-  private failConnection(stageMessage: string, transferMessage: string): void {
+  private failConnection(stageMessage: MessageKey, transferMessage: MessageKey): void {
     this.clearDisconnectTimer();
     this.options.onConnectionStageChange("webrtc-failed", stageMessage);
     this.protocol.markAllPendingAsFailed(transferMessage);
@@ -365,7 +364,7 @@ export class AirBridgePeer {
 
     if (connection) {
       // 連線被換掉時，還沒傳完的項目都不可能完成了。
-      this.protocol.markAllPendingAsFailed("連線已中斷，傳輸未完成。");
+      this.protocol.markAllPendingAsFailed("transfer.connectionLost");
     }
 
     channel?.close();

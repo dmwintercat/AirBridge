@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   MAX_FILE_SIZE_BYTES,
@@ -14,7 +14,19 @@ import {
   type TransferItem
 } from "@airbridge/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ROOM_ERROR_COPY, SIGNALING_URL, STAGE_COPY } from "../../lib/config";
+import { SIGNALING_URL } from "../../lib/config";
+import {
+  LOCALES,
+  LOCALE_STORAGE_KEY,
+  detectLocale,
+  isLocale,
+  isMessageKey,
+  translate,
+  type Locale,
+  type Message,
+  type MessageKey,
+  type MessageParams
+} from "../../lib/i18n";
 import { SignalingClient } from "../../lib/signaling-client";
 import { AirBridgePeer } from "../../lib/webrtc/airbridge-peer";
 import { RoomQrCode } from "./room-qr-code";
@@ -39,9 +51,10 @@ const NON_FATAL_ROOM_ERRORS: ReadonlySet<RoomErrorCode> = new Set<RoomErrorCode>
   "peer-not-found"
 ]);
 
-// 大字顯示房號用：123456 -> "1 2 3 4 5 6"，搭配 .room-code-display 的字距。
+// 大字顯示房號用：123456 -> "123 456"，分成兩半比較好念、好輸入。
 function formatRoomCodeDisplay(roomCode: string): string {
-  return roomCode ? roomCode.split("").join(" ") : "";
+  const half = Math.ceil(roomCode.length / 2);
+  return `${roomCode.slice(0, half)} ${roomCode.slice(half)}`.trim();
 }
 
 // P2P 已經建立（包含網路暫時中斷、正在寬限期等待恢復）。這時 signaling 斷線或房間關閉都不影響傳輸。
@@ -51,16 +64,22 @@ function isPeerConnectionEstablished(stage: ConnectionStage): boolean {
   return stage === "webrtc-connected" || stage === "webrtc-reconnecting";
 }
 
-function stageTone(stage: ConnectionStage): "pending" | "ready" | "failed" {
+// 狀態燈的顏色：綠（可以用）、黃（等待 / 處理中）、紅（失敗）。
+function stageTone(stage: ConnectionStage): "pending" | "ready" | "warning" | "failed" {
   switch (stage) {
-    case "signaling-ready":
     case "webrtc-connected":
       return "ready";
+    case "webrtc-reconnecting":
+      return "warning";
     case "webrtc-failed":
       return "failed";
     default:
       return "pending";
   }
+}
+
+function msg(key: MessageKey, params?: MessageParams): Message {
+  return { key, params };
 }
 
 export function AirBridgeClient() {
@@ -69,17 +88,22 @@ export function AirBridgeClient() {
   // peerId 是隨機產生的，不能在第一次 render 就產生：伺服器預先渲染和瀏覽器各產生一次，
   // 兩邊的文字對不上就會出現 hydration mismatch。所以先用空字串，等到了瀏覽器再在 useEffect 裡產生。
   const [peerId, setPeerId] = useState("");
+  // 介面語言：要讀瀏覽器設定與 localStorage，同樣只能在瀏覽器端決定；決定之前先不顯示文字，避免閃一下別的語言。
+  const [locale, setLocale] = useState<Locale | null>(null);
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [connectionStage, setConnectionStage] = useState<ConnectionStage>("idle");
-  const [statusMessage, setStatusMessage] = useState("尚未建立或加入房間。");
-  const [errorMessage, setErrorMessage] = useState("");
+  // 狀態說明與錯誤都只存「文案代碼 + 參數」，顯示時才翻譯；切換語言時畫面上的訊息也會跟著換。
+  const [notice, setNotice] = useState<Message | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [textMessage, setTextMessage] = useState("");
   const [transferItems, setTransferItems] = useState<TransferItem[]>([]);
   const [isDropActive, setIsDropActive] = useState(false);
   const [roomRole, setRoomRole] = useState<RoomRole>(null);
   // 建立者端：正在等待自己按「允許 / 拒絕」的那台裝置。
   const [joinRequestPeerId, setJoinRequestPeerId] = useState<string | null>(null);
+  // 剛按下「複製」的文字訊息，用來短暫顯示「已複製」。
+  const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
 
   const signalingRef = useRef<SignalingClient | null>(null);
   const peerRef = useRef<AirBridgePeer | null>(null);
@@ -106,7 +130,25 @@ export function AirBridgeClient() {
 
   useEffect(() => {
     setPeerId(createPeerId());
+
+    // 語言：先看使用者之前選過的（localStorage），沒有就依瀏覽器語言判斷。
+    let saved: string | null = null;
+
+    try {
+      saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    } catch {
+      // 隱私模式等情況可能無法使用 localStorage，直接改用瀏覽器語言。
+    }
+
+    setLocale(isLocale(saved) ? saved : detectLocale(navigator.languages ?? [navigator.language]));
   }, []);
+
+  useEffect(() => {
+    // <html lang> 要跟著語言變：瀏覽器靠它選擇中文 / 日文字形，螢幕閱讀器也靠它決定發音。
+    if (locale) {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   useEffect(() => {
     stageRef.current = connectionStage;
@@ -148,14 +190,14 @@ export function AirBridgeClient() {
     peerRef.current?.resetPeerState();
     setJoinRequestPeerId(null);
     setConnectionStage("signaling-connecting");
-    setStatusMessage("正在建立房間…");
-    setErrorMessage("");
+    setNotice(msg("notice.creating"));
+    setError(null);
     signaling.joinRoom(code, "room:create");
   };
 
   // 回到「尚未加入房間」的狀態。keepExistingError 用在 signaling 斷線時，
-  // 避免把比較具體的錯誤訊息（例如 Worker 網址錯誤）蓋掉。
-  const leaveRoom = (reason: string, keepExistingError = false) => {
+  // 避免把比較具體的錯誤訊息（例如連不上 Worker）蓋掉。
+  const leaveRoom = (reason: Message | null, keepExistingError = false) => {
     remotePeerLeftRef.current = false;
     signalingRef.current?.dispose();
     peerRef.current?.resetPeerState();
@@ -163,12 +205,12 @@ export function AirBridgeClient() {
     setRole(null);
     setJoinRequestPeerId(null);
     setConnectionStage("idle");
-    setStatusMessage("尚未建立或加入房間。");
-    setErrorMessage((current) => (keepExistingError && current ? current : reason));
+    setNotice(null);
+    setError((current) => (keepExistingError && current ? current : reason));
   };
 
   const handleRoomError = (code: RoomErrorCode) => {
-    const text = ROOM_ERROR_COPY[code] ?? "房間發生未知錯誤。";
+    const text = msg(`roomError.${code}`);
 
     // 短碼剛好撞到使用中的房間：自動換一組再試。
     if (
@@ -184,16 +226,12 @@ export function AirBridgeClient() {
     // P2P 一旦連上就不再需要 signaling；房間逾時或建立者的 signaling 斷線只是 signaling 被關掉，
     // 不該中斷傳輸。之後 P2P 也斷掉時，onConnectionStageChange 會發現 signaling 已經不在而離開房間。
     if ((code === "room-expired" || code === "room-closed") && isPeerConnectionEstablished(stageRef.current)) {
-      setStatusMessage(
-        code === "room-closed"
-          ? "建立房間的裝置已離開 signaling（不影響已建立的 P2P 連線）。"
-          : "房間已逾時（不影響已建立的 P2P 連線）。"
-      );
+      setNotice(msg(code === "room-closed" ? "notice.roomClosedOk" : "notice.roomExpiredOk"));
       return;
     }
 
     if (NON_FATAL_ROOM_ERRORS.has(code)) {
-      setErrorMessage(text);
+      setError(text);
       return;
     }
 
@@ -201,11 +239,11 @@ export function AirBridgeClient() {
   };
 
   // WebRTC 協商（offer / answer / ICE）失敗時，讓畫面進入失敗狀態，而不是一直停在「建立中」。
-  const handleNegotiationError = (error: unknown) => {
-    const detail = error instanceof Error ? error.message : String(error);
+  const handleNegotiationError = (cause: unknown) => {
+    const detail = cause instanceof Error ? cause.message : String(cause);
     setConnectionStage("webrtc-failed");
-    setStatusMessage("WebRTC 配對失敗，請重新建立或加入房間。");
-    setErrorMessage(`WebRTC 配對失敗：${detail}`);
+    setNotice(msg("peer.failed"));
+    setError(msg("error.negotiation", { detail }));
   };
 
   useEffect(() => {
@@ -216,12 +254,14 @@ export function AirBridgeClient() {
       return;
     }
 
+    const showError = (key: MessageKey, params?: MessageParams) => setError(msg(key, params));
+
     const signaling = new SignalingClient({
       signalingUrl: SIGNALING_URL,
       peerId,
       onOpen: () => {
         setConnectionStage((current) => (current === "signaling-connecting" ? "signaling-ready" : current));
-        setErrorMessage("");
+        setError(null);
       },
       onClose: () => {
         if (!roomCodeRef.current) {
@@ -230,13 +270,13 @@ export function AirBridgeClient() {
 
         // P2P 已經連上時，signaling 斷線不影響傳輸；還沒連上時則是走不下去了。
         if (isPeerConnectionEstablished(stageRef.current)) {
-          setStatusMessage("signaling 已斷線（不影響已建立的 P2P 連線）。");
+          setNotice(msg("notice.signalingLostOk"));
           return;
         }
 
-        leaveRoom("與 signaling 的連線中斷，請重新建立或加入房間。", true);
+        leaveRoom(msg("error.signalingLost"), true);
       },
-      onError: setErrorMessage,
+      onError: showError,
       onMessage: async (message) => {
         const peer = peerRef.current;
 
@@ -247,40 +287,38 @@ export function AirBridgeClient() {
         if (message.type === "room:created") {
           createAttemptsRef.current = 0;
           setRole("creator");
-          setStatusMessage("房間已建立，等待另一台裝置加入。");
+          setNotice(msg("notice.created"));
           setConnectionStage("peer-waiting");
           return;
         }
 
         if (message.type === "join:pending") {
-          setStatusMessage(
-            `已送出加入請求（你的裝置代號：${shortPeerId(peerId)}），請在另一台裝置上確認代號後按「允許」。`
-          );
+          setNotice(msg("notice.joinPending"));
           setConnectionStage("peer-waiting");
           return;
         }
 
         if (message.type === "join:request") {
           setJoinRequestPeerId(message.peerId);
-          setStatusMessage("有裝置想加入房間，請確認後再決定。");
+          setNotice(msg("notice.joinRequest"));
           return;
         }
 
         if (message.type === "join:cancelled") {
           setJoinRequestPeerId((current) => (current === message.peerId ? null : current));
-          setStatusMessage("加入請求已取消，繼續等待另一台裝置。");
+          setNotice(msg("notice.joinCancelled"));
           return;
         }
 
         if (message.type === "room:joined") {
           setRole("joiner");
-          setStatusMessage("對方已允許加入，等待建立 WebRTC 連線。");
+          setNotice(msg("notice.joined"));
           setConnectionStage("peer-waiting");
           return;
         }
 
         if (message.type === "peer:joined") {
-          setStatusMessage(`已有另一台裝置加入：${shortPeerId(message.peerId)}。正在進行配對。`);
+          setNotice(msg("notice.peerJoined", { device: shortPeerId(message.peerId) }));
 
           // 為了避免雙方同時送 offer，只有建立房間的一方主動發起配對。
           if (roomRoleRef.current === "creator") {
@@ -289,8 +327,8 @@ export function AirBridgeClient() {
 
             try {
               await peer.handlePeerJoined(message.peerId);
-            } catch (error) {
-              handleNegotiationError(error);
+            } catch (cause) {
+              handleNegotiationError(cause);
             }
           }
           return;
@@ -303,7 +341,7 @@ export function AirBridgeClient() {
           // 對方剛透過 peer-leaving 說要離開時，連線已經被丟掉，這時就照「對方離開」處理。
           if (isPeerConnectionEstablished(stageRef.current) && peer.hasActiveConnection()) {
             remotePeerLeftRef.current = true;
-            setStatusMessage("對方與 signaling 的連線中斷，P2P 連線還在，傳輸會繼續。");
+            setNotice(msg("notice.peerSignalingLost"));
             return;
           }
 
@@ -312,24 +350,22 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "signal:offer") {
-          setStatusMessage("收到 offer，正在建立 WebRTC 連線。");
+          setNotice(msg("notice.connecting"));
           setConnectionStage("webrtc-connecting");
 
           try {
             await peer.handleOffer(message.fromPeerId, message.payload);
-          } catch (error) {
-            handleNegotiationError(error);
+          } catch (cause) {
+            handleNegotiationError(cause);
           }
           return;
         }
 
         if (message.type === "signal:answer") {
-          setStatusMessage("收到 answer，準備完成連線。");
-
           try {
             await peer.handleAnswer(message.fromPeerId, message.payload);
-          } catch (error) {
-            handleNegotiationError(error);
+          } catch (cause) {
+            handleNegotiationError(cause);
           }
           return;
         }
@@ -337,10 +373,10 @@ export function AirBridgeClient() {
         if (message.type === "signal:ice-candidate") {
           try {
             await peer.handleRemoteIceCandidate(message.fromPeerId, message.payload);
-          } catch (error) {
+          } catch (cause) {
             // 單一 candidate 加不進去不一定代表配對失敗（可能還有其他可用的路徑），
             // 所以只顯示錯誤，不直接把狀態設為失敗；真的連不上時 ICE 會回報 failed。
-            setErrorMessage(`加入 ICE candidate 失敗：${error instanceof Error ? error.message : String(error)}`);
+            showError("error.iceCandidate", { detail: cause instanceof Error ? cause.message : String(cause) });
           }
           return;
         }
@@ -356,11 +392,11 @@ export function AirBridgeClient() {
       onSignal: (signal) => {
         signaling.send(signal);
       },
-      onConnectionStageChange: (stage, message) => {
+      onConnectionStageChange: (stage, messageKey) => {
         // P2P 斷了，而且 signaling 也已經不在（房間逾時或建立者已離開）：
         // 這個房間已經無法重新配對，直接回到初始畫面，請使用者重新建立或加入。
         if (stage === "webrtc-failed" && roomCodeRef.current && !signaling.isOpen()) {
-          leaveRoom("P2P 連線已結束，房間也已關閉，請重新建立或加入房間。");
+          leaveRoom(msg("error.p2pEndedRoomClosed"));
           return;
         }
 
@@ -371,10 +407,10 @@ export function AirBridgeClient() {
         }
 
         setConnectionStage(stage);
-        setStatusMessage(message);
+        setNotice(msg(messageKey));
       },
       onTransferItemsChange: setTransferItems,
-      onError: setErrorMessage,
+      onError: showError,
       onRemotePeerLeaving: () => {
         // 建立者：加入者關掉網頁，回到等待加入的狀態，讓別的裝置可以加入。
         // 加入者：建立者關掉網頁後房間也會被 signaling 關閉，直接回到初始畫面。
@@ -383,8 +419,8 @@ export function AirBridgeClient() {
           return;
         }
 
-        peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
-        leaveRoom("建立房間的裝置已離開，請重新建立或加入房間。");
+        peer.markAllPendingAsFailed("transfer.peerOffline");
+        leaveRoom(msg("error.creatorLeft"));
       }
     });
 
@@ -398,14 +434,10 @@ export function AirBridgeClient() {
     // 下一台裝置加入時會從一條全新的連線開始配對。
     function handleRemotePeerGone() {
       remotePeerLeftRef.current = false;
-      peer.markAllPendingAsFailed("對方已離線，傳輸中斷。");
+      peer.markAllPendingAsFailed("transfer.peerOffline");
       peer.resetPeerState();
       setConnectionStage("peer-waiting");
-      setStatusMessage(
-        roomRoleRef.current === "creator"
-          ? "對方已離開房間，可以讓同一台或另一台裝置重新加入。"
-          : "對方已離開房間。"
-      );
+      setNotice(msg(roomRoleRef.current === "creator" ? "notice.peerLeftCreator" : "notice.peerLeft"));
     }
 
     signalingRef.current = signaling;
@@ -422,14 +454,33 @@ export function AirBridgeClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peerId]);
 
+  // 語言決定之前不顯示任何文字（只有一瞬間），避免先閃出另一種語言。
+  if (!locale) {
+    return <div className="app" />;
+  }
+
+  const t = (key: MessageKey, params?: MessageParams) => translate(locale, key, params);
+  const tm = (message: Message) => t(message.key, message.params);
+
+  const handleChangeLocale = (next: Locale) => {
+    setLocale(next);
+
+    try {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+    } catch {
+      // 無法儲存也沒關係，這次瀏覽仍然會用選的語言。
+    }
+  };
+
   const handleCreateRoom = () => {
     // 使用者按下「建立房間」按鈕後的處理流程。
     createAttemptsRef.current = 0;
     startCreateRoom();
   };
 
-  const handleJoinRoom = () => {
-    // 使用者按下「加入房間」按鈕後的處理流程。
+  const handleJoinRoom = (event: React.FormEvent<HTMLFormElement>) => {
+    // 使用者按下「加入」後的處理流程。用 form 送出，手機鍵盤按「前往」也能加入。
+    event.preventDefault();
     const normalizedCode = normalizeRoomCode(joinCode);
     const signaling = signalingRef.current;
 
@@ -438,7 +489,7 @@ export function AirBridgeClient() {
     }
 
     if (!isValidRoomCode(normalizedCode)) {
-      setErrorMessage(`請輸入 ${ROOM_CODE_LENGTH} 位數字短碼。`);
+      setError(msg("error.invalidCode"));
       return;
     }
 
@@ -447,8 +498,8 @@ export function AirBridgeClient() {
     peerRef.current?.resetPeerState();
     setJoinRequestPeerId(null);
     setConnectionStage("signaling-connecting");
-    setStatusMessage("正在連線並送出加入請求…");
-    setErrorMessage("");
+    setNotice(msg("notice.joining"));
+    setError(null);
     signaling.joinRoom(normalizedCode, "room:join");
   };
 
@@ -467,7 +518,7 @@ export function AirBridgeClient() {
       approved
     });
     setJoinRequestPeerId(null);
-    setStatusMessage(approved ? "已允許，正在配對。" : "已拒絕該裝置，繼續等待。");
+    setNotice(msg(approved ? "notice.allowed" : "notice.declined"));
   };
 
   const handleCopyLink = async () => {
@@ -483,13 +534,24 @@ export function AirBridgeClient() {
       }
 
       await navigator.clipboard.writeText(shareLink);
-      setStatusMessage("分享連結已複製。");
+      setNotice(msg("notice.linkCopied"));
     } catch {
       // 自動複製失敗：把連結選起來，使用者可以直接按複製（手機長按、電腦 Ctrl/Cmd + C）。
       const input = shareLinkInputRef.current;
       input?.focus();
       input?.select();
-      setStatusMessage("無法自動複製，已幫你選取分享連結，請手動複製（手機長按、電腦按 Ctrl/Cmd + C）。");
+      setNotice(msg("notice.copyManual"));
+    }
+  };
+
+  const handleCopyText = async (item: TransferItem) => {
+    // 複製收到（或送出）的文字訊息。失敗時就不顯示「已複製」，使用者仍可手動選取文字。
+    try {
+      await navigator.clipboard.writeText(item.textContent ?? "");
+      setCopiedItemId(item.id);
+      window.setTimeout(() => setCopiedItemId((current) => (current === item.id ? null : current)), 1500);
+    } catch {
+      setCopiedItemId(null);
     }
   };
 
@@ -497,13 +559,13 @@ export function AirBridgeClient() {
     // 主動離開房間：先透過 DataChannel 通知對方，再關閉 P2P 與 signaling，回到初始畫面。
     const hasActiveTransfer = transferItems.some((item) => ACTIVE_TRANSFER_STATUSES.has(item.status));
 
-    if (hasActiveTransfer && !window.confirm("還有傳輸正在進行，離開後會中斷。確定要離開房間嗎？")) {
+    if (hasActiveTransfer && !window.confirm(t("room.leaveConfirm"))) {
       return;
     }
 
     peerRef.current?.notifyLeaving();
-    leaveRoom("");
-    setStatusMessage("你已離開房間，可以重新建立或加入房間。");
+    leaveRoom(null);
+    setNotice(msg("notice.left"));
   };
 
   const handleClearHistory = () => {
@@ -516,8 +578,9 @@ export function AirBridgeClient() {
     setTransferItems((items) => items.filter((item) => ACTIVE_TRANSFER_STATUSES.has(item.status)));
   };
 
-  const handleSendText = async () => {
+  const handleSendText = async (event: React.FormEvent<HTMLFormElement>) => {
     // 把文字訊息交給 WebRTC peer 傳送。
+    event.preventDefault();
     const peer = peerRef.current;
 
     if (!peer || !textMessage.trim()) {
@@ -551,7 +614,7 @@ export function AirBridgeClient() {
 
     for (const file of Array.from(files)) {
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        setErrorMessage(`檔案 ${file.name} 超過 ${formatBytes(MAX_FILE_SIZE_BYTES)} 上限，目前不支援。`);
+        setError(msg("error.fileTooLarge", { name: file.name }));
         continue;
       }
 
@@ -559,362 +622,328 @@ export function AirBridgeClient() {
     }
   };
 
-  const handleDrop = async (event: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = async (event: React.DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setIsDropActive(false);
     await handleFileInput(event.dataTransfer.files);
   };
 
   const canSend = connectionStage === "webrtc-connected";
-  const stageClass = stageTone(connectionStage);
+  const isEstablished = isPeerConnectionEstablished(connectionStage);
   const isSignalingUsable = connectionStage !== "signaling-connecting";
   const normalizedJoinCode = normalizeRoomCode(joinCode);
   // peerId 還沒在瀏覽器端產生前（頁面剛載入的一瞬間），先不允許建立或加入。
   const canCreateRoom = Boolean(peerId) && isSignalingUsable;
   const canJoinRoom = canCreateRoom && isValidRoomCode(normalizedJoinCode);
-  const currentRoomDisplay = formatRoomCodeDisplay(roomCode);
-  const nextActionMessage = canSend
-    ? "已連線成功，現在可以互傳文字、圖片或檔案。"
-    : roomRole === "creator"
-      ? joinRequestPeerId
-        ? "有裝置想加入：核對裝置代號一致後按「允許加入」。"
-        : "把房號或分享連結傳給另一台裝置，等對方加入。"
-      : roomRole === "joiner"
-        ? "已送出加入請求，請在建立房間的裝置上確認你的裝置代號並按「允許」。"
-        : `先建立房間，或輸入 ${ROOM_CODE_LENGTH} 位數字房號加入。`;
-  const quickSteps = [
-    `建立房間，取得 ${ROOM_CODE_LENGTH} 位數字房號。`,
-    "另一台裝置輸入相同房號，或直接開分享連結。",
-    "建立者核對對方的裝置代號後按「允許加入」。",
-    "狀態顯示已連線後，就可以開始傳文字或檔案。"
-  ];
+  const hasFinishedTransfers = transferItems.some((item) => !ACTIVE_TRANSFER_STATUSES.has(item.status));
+  const showSharePanel = roomRole === "creator" && !isEstablished && !joinRequestPeerId && connectionStage !== "webrtc-failed";
+  const showJoinerWaiting = roomRole === "joiner" && !isEstablished && connectionStage !== "webrtc-failed";
+
+  const errorText = (item: TransferItem) =>
+    item.errorMessage ? t(isMessageKey(item.errorMessage) ? item.errorMessage : "transfer.failedGeneric") : "";
 
   return (
-    <main className="page-shell">
-      {/* 頁首 Hero 區：品牌名稱、產品簡介、三張功能說明卡 */}
-      <section className="hero">
-        <div>
-          <h1>AirBridge</h1>
-          <p>
-            讓兩台裝置直接互傳文字、圖片和檔案。資料不經過伺服器儲存，只用 signaling 幫你把雙方接上線。
-          </p>
+    <div className="app">
+      {/* 頂部列：品牌名稱與語言切換 */}
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true" />
+          AirBridge
         </div>
-
-        <div className="hero-callout">
-          <strong>最快開始方式</strong>
-          <ol className="hero-steps">
-            {quickSteps.map((step, index) => (
-              <li key={step}>
-                <span>{index + 1}</span>
-                <p>{step}</p>
-              </li>
-            ))}
-          </ol>
+        <div className="lang-switch" role="group" aria-label={t("lang.label")}>
+          {LOCALES.map((option) => (
+            <button
+              key={option.code}
+              type="button"
+              lang={option.code}
+              className={option.code === locale ? "is-active" : ""}
+              aria-pressed={option.code === locale}
+              onClick={() => handleChangeLocale(option.code)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
+      </header>
 
-        <div className="hero-grid">
-          <div className="stat-card">
-            <strong>不走伺服器中轉</strong>
-            <p>文字、圖片、檔案都直接在裝置之間傳送，不先上傳到伺服器。</p>
-          </div>
-          <div className="stat-card">
-            <strong>6 位數字房號</strong>
-            <p>現在只要輸入 {ROOM_CODE_LENGTH} 位數字，比英數混合房號更容易在手機上操作；加入前還需要建立者確認。</p>
-          </div>
-          <div className="stat-card">
-            <strong>連線成功再傳送</strong>
-            <p>畫面會先告訴你能不能開始傳送，減少還沒配對完成就誤操作的情況。</p>
-          </div>
-        </div>
-      </section>
+      <main className="main">
+        {!roomCode ? (
+          // 首頁：還沒進入房間。一個主要按鈕「建立房間」，下方是輸入房號加入。
+          <section className="home">
+            <h1>{t("app.tagline")}</h1>
+            <p className="lead">{t("app.subtitle")}</p>
 
-      {/* 中間主要工作區：左邊是房間/連線狀態，右邊是傳輸操作面板 */}
-      <section className="workspace">
-        <div className="panel">
-          {/* 左側面板：顯示目前連線狀態、建立/加入房間、房間資訊 */}
-          <h2>房間與連線狀態</h2>
-          <div className="status-grid">
-            <div className="status-pill">
-              <span className={`status-dot ${stageClass}`} />
-              <div>
-                <strong>{STAGE_COPY[connectionStage].title}</strong>
-                <div className="hint">{STAGE_COPY[connectionStage].description}</div>
+            <div className="card">
+              <button className="btn btn-primary btn-lg btn-block" type="button" onClick={handleCreateRoom} disabled={!canCreateRoom}>
+                {t("home.create")}
+              </button>
+              <p className="hint center">{t("home.createHint")}</p>
+
+              <div className="divider">
+                <span>{t("home.or")}</span>
               </div>
+
+              <form className="join-form" onSubmit={handleJoinRoom}>
+                <label className="sr-only" htmlFor="join-code">
+                  {t("home.codeLabel")}
+                </label>
+                <input
+                  id="join-code"
+                  className="code-input"
+                  value={joinCode}
+                  onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
+                  placeholder={"0".repeat(ROOM_CODE_LENGTH)}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="off"
+                  maxLength={ROOM_CODE_LENGTH}
+                />
+                <button className="btn btn-secondary" type="submit" disabled={!canJoinRoom}>
+                  {t("home.join")}
+                </button>
+              </form>
             </div>
 
-            <div className="room-box">
-              {/* 目前狀態卡：顯示目前連線說明與錯誤訊息 */}
-              <strong>目前狀態</strong>
-              <p>{statusMessage}</p>
-              <div className="next-action">
-                <strong>下一步</strong>
-                <p>{nextActionMessage}</p>
-              </div>
-              {errorMessage ? <div className="error-text">{errorMessage}</div> : null}
+            {notice ? <p className="notice center">{tm(notice)}</p> : null}
+            {error ? (
+              <p className="alert" role="alert">
+                {tm(error)}
+              </p>
+            ) : null}
+          </section>
+        ) : (
+          // 房間畫面：狀態列、依情況顯示分享 / 確認加入 / 等待 / 失敗 / 傳送區。
+          <section className="room">
+            <div className="status-bar">
+              <span className={`status-pill tone-${stageTone(connectionStage)}`}>
+                <span className="status-dot" aria-hidden="true" />
+                {t(`stage.${connectionStage}`)}
+              </span>
+              <button className="btn btn-text" type="button" onClick={handleLeaveRoom}>
+                {t("room.leave")}
+              </button>
             </div>
 
-            {joinRequestPeerId ? (
-              <div className="room-box join-request">
-                <strong>有裝置想加入這個房間</strong>
-                <p>
-                  對方的裝置代號：<strong>{shortPeerId(joinRequestPeerId)}</strong>
-                </p>
-                <p className="hint">請確認這個代號和另一台裝置畫面上顯示的「裝置代號」一致，再按允許。不認識的裝置請拒絕。</p>
-                <div className="button-row">
-                  <button className="button" type="button" onClick={() => handleJoinDecision(true)}>
-                    允許加入
-                  </button>
-                  <button className="ghost-button" type="button" onClick={() => handleJoinDecision(false)}>
-                    拒絕
+            {notice ? (
+              <p className="notice" aria-live="polite">
+                {tm(notice)}
+              </p>
+            ) : null}
+            {error ? (
+              <p className="alert" role="alert">
+                {tm(error)}
+              </p>
+            ) : null}
+
+            {/* 建立者等待對方加入：房號、QR Code（手機相機掃描就能打開分享連結）、可複製的連結。連上之後就收起來。 */}
+            {showSharePanel ? (
+              <div className="card share">
+                <span className="label">{t("room.code")}</span>
+                <strong className="room-code">{formatRoomCodeDisplay(roomCode)}</strong>
+                {shareLink ? <RoomQrCode value={shareLink} label={t("room.qrLabel")} /> : null}
+                <p className="hint center">{t("room.share")}</p>
+                <div className="link-row">
+                  <input
+                    ref={shareLinkInputRef}
+                    className="link-input"
+                    type="text"
+                    readOnly
+                    value={shareLink}
+                    aria-label={t("room.linkLabel")}
+                    onFocus={(event) => event.target.select()}
+                  />
+                  <button className="btn btn-secondary" type="button" onClick={handleCopyLink}>
+                    {t("room.copyLink")}
                   </button>
                 </div>
               </div>
             ) : null}
 
-            <div className="room-box">
-              {/* 進房操作卡：輸入短碼、建立房間、加入房間 */}
-              <div className="room-actions">
-                <div className="action-card action-card-primary">
-                  <div className="action-card-header">
-                    <strong>建立新房間</strong>
-                    <span className="hint">由你先發起</span>
-                  </div>
-                  <p>按一下就會產生 {ROOM_CODE_LENGTH} 位數字房號。把房號或連結傳給另一台裝置即可。</p>
-                  <div className="button-row">
-                    <button className="button" type="button" onClick={handleCreateRoom} disabled={!canCreateRoom}>
-                      立即建立房間
-                    </button>
-                  </div>
-                </div>
-
-                <div className="action-card">
-                  <div className="action-card-header">
-                    <strong>加入現有房間</strong>
-                    <span className="hint">輸入對方給你的房號</span>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="join-code">{ROOM_CODE_LENGTH} 位數字房號</label>
-                    <input
-                      id="join-code"
-                      value={joinCode}
-                      onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
-                      placeholder="例如 123456"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={ROOM_CODE_LENGTH}
-                    />
-                    <div className="field-meta">
-                      <span className="hint">只接受數字</span>
-                      <span className="hint">{normalizedJoinCode.length}/{ROOM_CODE_LENGTH}</span>
-                    </div>
-                  </div>
-                  <div className="button-row">
-                    <button className="ghost-button" type="button" onClick={handleJoinRoom} disabled={!canJoinRoom}>
-                      加入這個房間
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="room-box">
-              {/* 房間資訊卡：顯示房號、角色、裝置代號，以及可展開的技術資訊與分享連結 */}
-              <strong>房間資訊</strong>
-              <div className="room-summary">
-                <div className="summary-card">
-                  <span className="summary-label">目前房號</span>
-                  <strong className="room-code-display">{currentRoomDisplay || "尚未建立 / 加入"}</strong>
-                </div>
-                <div className="summary-card">
-                  <span className="summary-label">你的角色</span>
-                  <strong>{roomRole === "creator" ? "建立者" : roomRole === "joiner" ? "加入者" : "未指定"}</strong>
-                </div>
-                <div className="summary-card">
-                  <span className="summary-label">你的裝置代號</span>
-                  <strong>{peerId ? shortPeerId(peerId) : "產生中…"}</strong>
-                </div>
-              </div>
-              <div className="inline-row">
-                <button className="ghost-button" type="button" disabled={!shareLink} onClick={handleCopyLink}>
-                  複製分享連結
-                </button>
-                {roomCode ? (
-                  <button className="ghost-button" type="button" onClick={handleLeaveRoom}>
-                    離開房間
+            {/* 建立者：有裝置想加入，核對裝置代號後決定允許或拒絕。 */}
+            {joinRequestPeerId ? (
+              <div className="card request">
+                <span className="label">{t("request.title")}</span>
+                <strong className="device-code">{shortPeerId(joinRequestPeerId)}</strong>
+                <p className="hint center">{t("request.check")}</p>
+                <div className="button-pair">
+                  <button className="btn btn-secondary" type="button" onClick={() => handleJoinDecision(false)}>
+                    {t("request.decline")}
                   </button>
-                ) : null}
+                  <button className="btn btn-primary" type="button" onClick={() => handleJoinDecision(true)}>
+                    {t("request.allow")}
+                  </button>
+                </div>
               </div>
-              {shareLink ? (
-                <input
-                  ref={shareLinkInputRef}
-                  className="share-link"
-                  type="text"
-                  readOnly
-                  value={shareLink}
-                  aria-label="分享連結"
-                  onFocus={(event) => event.target.select()}
-                />
-              ) : null}
-              {/* 建立者等待對方加入時顯示 QR Code：手機用相機掃描就能打開分享連結。連上之後就收起來。 */}
-              {shareLink && roomRole === "creator" && !isPeerConnectionEstablished(connectionStage) ? (
-                <div className="qr-box">
-                  <RoomQrCode value={shareLink} />
-                  <span className="hint">用手機相機掃描，就能直接打開這個房間的加入頁面。</span>
-                </div>
-              ) : null}
-              <details className="tech-details">
-                <summary>顯示技術資訊</summary>
-                <div className="tech-details-body">
-                  <p>Peer ID：{peerId}</p>
-                  <p>Signaling：{SIGNALING_URL}</p>
-                </div>
-              </details>
-            </div>
-          </div>
-        </div>
+            ) : null}
 
-        <div className="panel">
-          {/* 右側面板：傳送文字、選檔、拖放上傳 */}
-          <h2>傳輸面板</h2>
-          {!canSend ? (
-            <div className="info-banner">
-              連線尚未完成。先讓兩台裝置進到同一個房間，等狀態變成「已連線」後再開始傳送。
-            </div>
-          ) : null}
-          <div className="action-grid">
-            <div className="field">
-              {/* 文字傳送區 */}
-              <label htmlFor="text-message">傳送文字</label>
-              <textarea
-                id="text-message"
-                placeholder={canSend ? "輸入要送出的文字" : "等連線完成後才能傳送文字"}
-                value={textMessage}
-                onChange={(event) => setTextMessage(event.target.value)}
-                disabled={!canSend}
-              />
-              <div className="button-row">
-                <button className="button" type="button" onClick={handleSendText} disabled={!canSend || !textMessage.trim()}>
-                  送出文字
+            {/* 加入者：等待建立者允許，顯示自己的裝置代號給對方核對。 */}
+            {showJoinerWaiting ? (
+              <div className="card request">
+                <span className="label">{t("room.yourDevice")}</span>
+                <strong className="device-code">{peerId ? shortPeerId(peerId) : "…"}</strong>
+                <span className="spinner" aria-hidden="true" />
+              </div>
+            ) : null}
+
+            {/* 連線失敗：說明可能原因，提供重新開始。 */}
+            {connectionStage === "webrtc-failed" ? (
+              <div className="card failed">
+                <p>{t("failed.hint")}</p>
+                <button className="btn btn-primary btn-block" type="button" onClick={handleLeaveRoom}>
+                  {t("failed.retry")}
                 </button>
               </div>
-            </div>
+            ) : null}
 
-            <div className="field">
-              <label>傳送圖片或檔案</label>
-              <div className="button-row">
-                {/* 檔案選擇按鈕區：一個只收圖片，一個收任何檔案 */}
-                <label className={`ghost-button ${canSend ? "" : "is-disabled"}`}>
-                  選擇圖片
-                  <input
-                    hidden
-                    type="file"
-                    accept="image/*"
+            {/* 已連線（包含網路不穩的寬限期）：傳送區。寬限期內不能送新的東西。 */}
+            {isEstablished ? (
+              <div className="send">
+                <label
+                  className={`dropzone ${isDropActive ? "is-active" : ""} ${canSend ? "" : "is-disabled"}`}
+                  onDragOver={(event) => {
+                    if (!canSend) {
+                      return;
+                    }
+
+                    event.preventDefault();
+                    setIsDropActive(true);
+                  }}
+                  onDragLeave={() => setIsDropActive(false)}
+                  onDrop={(event) => {
+                    if (!canSend) {
+                      return;
+                    }
+
+                    void handleDrop(event);
+                  }}
+                >
+                  <input className="sr-only" type="file" multiple disabled={!canSend} onChange={handleFileInputChange} />
+                  <svg className="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+                  </svg>
+                  <strong className="dropzone-title">{t("send.dropTitle")}</strong>
+                  <span className="btn btn-primary">{t("send.choose")}</span>
+                  <span className="hint">{t("send.dropHint")}</span>
+                </label>
+
+                <form className="composer" onSubmit={handleSendText}>
+                  <label className="sr-only" htmlFor="text-message">
+                    {t("send.textLabel")}
+                  </label>
+                  <textarea
+                    id="text-message"
+                    rows={1}
+                    placeholder={t("send.textPlaceholder")}
+                    value={textMessage}
+                    onChange={(event) => setTextMessage(event.target.value)}
                     disabled={!canSend}
-                    onChange={handleFileInputChange}
                   />
-                </label>
-                <label className={`ghost-button ${canSend ? "" : "is-disabled"}`}>
-                  選擇檔案
-                  <input hidden type="file" disabled={!canSend} onChange={handleFileInputChange} />
-                </label>
+                  <button className="btn btn-primary" type="submit" disabled={!canSend || !textMessage.trim()}>
+                    {t("send.textSend")}
+                  </button>
+                </form>
+
+                <p className="device-line">
+                  {t("room.yourDevice")} <strong>{shortPeerId(peerId)}</strong>
+                </p>
               </div>
-            </div>
+            ) : null}
 
-            {/* 拖放區：桌面版可以直接把檔案拖進來 */}
-            <div
-              className={`dropzone ${isDropActive ? "active" : ""} ${canSend ? "" : "disabled"}`}
-              onDragOver={(event) => {
-                if (!canSend) {
-                  return;
-                }
-
-                event.preventDefault();
-                setIsDropActive(true);
-              }}
-              onDragLeave={() => setIsDropActive(false)}
-              onDrop={(event) => {
-                if (!canSend) {
-                  return;
-                }
-
-                void handleDrop(event);
-              }}
-            >
-              <strong>{canSend ? "桌面版可直接拖放圖片或檔案" : "連線完成後可拖放圖片或檔案"}</strong>
-              <span className="hint">單檔上限 {formatBytes(MAX_FILE_SIZE_BYTES)}，檔案不經過伺服器，直接傳到對方裝置。</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 底部傳輸列表：顯示每一筆文字/圖片/檔案傳輸的進度與結果 */}
-      <section className="panel" style={{ marginTop: 24 }}>
-        <div className="panel-head">
-          <h2>傳輸列表</h2>
-          {transferItems.some((item) => !ACTIVE_TRANSFER_STATUSES.has(item.status)) ? (
-            <button className="ghost-button" type="button" onClick={handleClearHistory}>
-              清除已結束的紀錄
-            </button>
-          ) : null}
-        </div>
-        <div className="transfer-list">
-          {transferItems.length === 0 ? (
-            <div className="room-box empty-state">
-              <strong>還沒有傳輸紀錄</strong>
-              <p>當兩台裝置連線成功後，你可以先試傳一段文字，再試圖片或小檔案。</p>
-            </div>
-          ) : null}
-
-          {transferItems.map((item) => (
-            <article className="transfer-card" key={item.id}>
-              {/* 單筆傳輸卡：標題、方向、大小、進度、預覽與下載 */}
-              <div className="transfer-head">
-                <div>
-                  <strong>{item.name || "文字訊息"}</strong>
-                  <div className="transfer-meta">
-                    {item.direction === "send" ? "你送出" : "你接收"} / {item.kind} / {formatBytes(item.size)}
-                  </div>
+            {/* 傳輸紀錄：每一筆文字 / 圖片 / 檔案的進度與結果。 */}
+            {transferItems.length > 0 || isEstablished ? (
+              <div className="transfers">
+                <div className="transfers-head">
+                  <h2>{t("transfers.title")}</h2>
+                  {hasFinishedTransfers ? (
+                    <button className="btn btn-text" type="button" onClick={handleClearHistory}>
+                      {t("transfers.clear")}
+                    </button>
+                  ) : null}
                 </div>
-                <strong>{item.progress}%</strong>
+
+                {transferItems.length === 0 ? <p className="hint">{t("transfers.empty")}</p> : null}
+
+                <ul className="transfer-list">
+                  {transferItems.map((item) => {
+                    const isActive = ACTIVE_TRANSFER_STATUSES.has(item.status);
+
+                    return (
+                      <li className={`transfer status-${item.status}`} key={item.id}>
+                        <span className={`transfer-icon dir-${item.direction}`} aria-hidden="true">
+                          <svg viewBox="0 0 24 24">
+                            <path d={item.direction === "send" ? "M12 19V5m0 0-6 6m6-6 6 6" : "M12 5v14m0 0-6-6m6 6 6-6"} />
+                          </svg>
+                        </span>
+
+                        <div className="transfer-body">
+                          <div className="transfer-top">
+                            <span className="transfer-name">{item.kind === "text" ? t("transfer.text") : item.name}</span>
+                            {item.kind !== "text" ? <span className="transfer-size">{formatBytes(item.size)}</span> : null}
+                          </div>
+
+                          {item.textContent ? <p className="transfer-text">{item.textContent}</p> : null}
+
+                          {item.previewUrl ? (
+                            // 預覽的是收到的檔案（blob: 網址），next/image 的圖片最佳化無法處理，所以直接用 <img>。
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img className="transfer-preview" src={item.previewUrl} alt={item.name} />
+                          ) : null}
+
+                          {isActive ? (
+                            <div className="progress" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
+                              <div className="progress-value" style={{ width: `${item.progress}%` }} />
+                            </div>
+                          ) : null}
+
+                          <div className="transfer-meta">
+                            {t(item.direction === "send" ? "transfer.sent" : "transfer.received")} ·{" "}
+                            {t(`transfer.status.${item.status}`)}
+                            {isActive ? ` · ${item.progress}%` : ""}
+                          </div>
+
+                          {item.status === "failed" || item.errorMessage ? (
+                            <div className="transfer-error">{errorText(item)}</div>
+                          ) : null}
+                        </div>
+
+                        <div className="transfer-actions">
+                          {item.downloadUrl ? (
+                            <a className="btn btn-secondary btn-sm" href={item.downloadUrl} download={item.name}>
+                              {t("transfer.download")}
+                            </a>
+                          ) : null}
+                          {item.kind === "text" && item.textContent ? (
+                            <button className="btn btn-secondary btn-sm" type="button" onClick={() => void handleCopyText(item)}>
+                              {copiedItemId === item.id ? t("transfer.copied") : t("transfer.copy")}
+                            </button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
+            ) : null}
+          </section>
+        )}
+      </main>
 
-              {item.textContent ? <div>{item.textContent}</div> : null}
-
-              <div className="progress-bar">
-                <div className="progress-value" style={{ width: `${item.progress}%` }} />
-              </div>
-
-              <div className="transfer-meta">
-                狀態：{item.status}
-                {item.errorMessage
-                  ? item.status === "failed"
-                    ? ` / 失敗原因：${item.errorMessage}`
-                    : ` / 備註：${item.errorMessage}`
-                  : ""}
-              </div>
-
-              {item.previewUrl ? (
-                // 預覽的是收到的檔案（blob: 網址），next/image 的圖片最佳化無法處理，所以直接用 <img>。
-                // eslint-disable-next-line @next/next/no-img-element
-                <img className="preview-image" src={item.previewUrl} alt={item.name} />
-              ) : null}
-
-              {item.downloadUrl ? (
-                <div className="inline-row">
-                  <a className="ghost-button" href={item.downloadUrl} download={item.name}>
-                    下載 {item.name}
-                  </a>
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* 頁尾提醒：告訴使用者目前這版沒有 TURN，某些網路環境可能連不通 */}
-      <div className="footer-note">
-        注意：此版本沒有 TURN。若 WebRTC 建立失敗，請重試、切換網路，或改在較開放的網路環境測試。
-      </div>
-    </main>
+      {/* 頁尾：隱私說明（ROADMAP P1-11）、技術資訊與授權。內容要和實際行為一致，不誇大。 */}
+      <footer className="footer">
+        <details className="privacy">
+          <summary>{t("privacy.title")}</summary>
+          <p>{t("privacy.direct")}</p>
+          <p>{t("privacy.servers")}</p>
+          <p>{t("privacy.deviceCode")}</p>
+          <p>{t("privacy.noRelay")}</p>
+          <details className="tech">
+            <summary>{t("privacy.tech")}</summary>
+            <p>Peer ID: {peerId}</p>
+            <p>Signaling: {SIGNALING_URL}</p>
+          </details>
+        </details>
+        <p className="footer-meta">{t("footer.license")}</p>
+      </footer>
+    </div>
   );
 }

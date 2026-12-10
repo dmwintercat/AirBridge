@@ -1,4 +1,5 @@
 import type { SignalingClientMessage, SignalingServerMessage } from "@airbridge/shared";
+import type { MessageKey, MessageParams } from "./i18n";
 
 // 建立 SignalingClient 時，外部必須提供的設定與回呼函式。
 // 可以把它想成「這個工具要正常工作，至少需要哪些東西」。
@@ -12,7 +13,8 @@ interface SignalingClientOptions {
   // 連線關閉時要通知外部執行的函式。
   onClose: () => void;
   // 發生錯誤時，把錯誤訊息交給外部處理。
-  onError: (message: string) => void;
+  // 錯誤只回傳文案代碼（見 lib/i18n.ts），畫面再依使用者選的語言翻譯。
+  onError: (key: MessageKey, params?: MessageParams) => void;
   // 收到 signaling server 訊息後，交給外部處理。
   onMessage: (message: SignalingServerMessage) => void | Promise<void>;
 }
@@ -74,7 +76,7 @@ export class SignalingClient {
 
     socket.addEventListener("error", () => {
       if (isCurrent()) {
-        this.options.onError("signaling 連線失敗，請確認 Worker 網址是否正確。");
+        this.options.onError("error.signalingConnectFailed");
       }
     });
 
@@ -91,7 +93,7 @@ export class SignalingClient {
         message = JSON.parse(event.data) as SignalingServerMessage;
       } catch {
         // 如果資料格式不對，回報「無法解析」。
-        this.options.onError("收到無法解析的 signaling 訊息。");
+        this.options.onError("error.signalingBadMessage");
         return;
       }
 
@@ -106,7 +108,7 @@ export class SignalingClient {
         })
         .catch((error: unknown) => {
           const detail = error instanceof Error ? error.message : String(error);
-          this.options.onError(`處理 signaling 訊息時發生錯誤：${detail}`);
+          this.options.onError("error.signalingHandler", { detail });
         });
     });
   }
@@ -119,7 +121,7 @@ export class SignalingClient {
   send(message: SignalingClientMessage): void {
     // 如果尚未連上 server，就不能送訊息。
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      this.options.onError("signaling 尚未連線完成。");
+      this.options.onError("error.signalingNotReady");
       return;
     }
 

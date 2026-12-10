@@ -209,7 +209,7 @@ describe("正常傳輸", () => {
     const big = new File([new Uint8Array(1)], "big.bin");
     Object.defineProperty(big, "size", { value: MAX_FILE_SIZE_BYTES + 1 });
 
-    await expect(a.protocol.sendFile(big)).rejects.toThrow("上限");
+    await expect(a.protocol.sendFile(big)).rejects.toThrow("transfer.tooLarge");
     expect(ca.sent).toHaveLength(0);
   });
 });
@@ -292,7 +292,7 @@ describe("中止與確認", () => {
     });
 
     // 被拒收時 sendFile 會先把項目標成失敗，再丟出錯誤給上層（AirBridgePeer 會接住並顯示）。
-    await expect(a.protocol.sendFile(new File([randomBytes(2 * 1024 * 1024)], "big.bin"))).rejects.toThrow("對方停止接收");
+    await expect(a.protocol.sendFile(new File([randomBytes(2 * 1024 * 1024)], "big.bin"))).rejects.toThrow("transfer.peerStopped");
     expect(a.items[0]?.status).toBe("failed");
 
     const chunksSent = ca.sent.filter((data) => typeof data !== "string").length;
@@ -330,7 +330,7 @@ describe("中止與確認", () => {
       return true;
     };
 
-    await expect(a.protocol.sendFile(new File([randomBytes(2 * 1024 * 1024)], "cut.bin"))).rejects.toThrow("沒有傳完");
+    await expect(a.protocol.sendFile(new File([randomBytes(2 * 1024 * 1024)], "cut.bin"))).rejects.toThrow("transfer.interrupted");
     expect(a.items[0]?.status).toBe("failed");
 
     expect(sentControlMessages(ca).some((message) => message.type === "file-complete")).toBe(false);
