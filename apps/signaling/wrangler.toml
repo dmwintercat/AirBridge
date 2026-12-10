@@ -9,3 +9,17 @@ class_name = "RoomDurableObject"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomDurableObject"]
+
+# 允許連線的前端網址（逗號分隔，ROADMAP P1-1）。瀏覽器一定會帶 Origin，不在清單內的網站會被拒絕（403）。
+# 保留 localhost：本機開發時前端可能直接連正式的 signaling（apps/web/.env.local）。
+# 更換前端網址（例如自訂網域）時要記得加進來並重新部署 signaling。
+[vars]
+ALLOWED_ORIGINS = "https://airbridge-jade.vercel.app,http://localhost:3000,http://127.0.0.1:3000"
+
+# 同一個 IP 每 60 秒最多建立 30 條 WebSocket 連線（ROADMAP P1-1）。
+# 正常使用一次只需要 1～2 條；這個限制主要是讓暴力猜房號變得非常慢。
+# namespace_id 是自訂的數字字串，同一個帳號內不同限制器要用不同的值。
+[[ratelimits]]
+name = "CONNECT_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }

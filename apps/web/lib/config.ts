@@ -46,9 +46,10 @@ export const ROOM_ERROR_COPY: Record<RoomErrorCode, string> = {
   "room-full": "這個房間已經有兩台裝置了。",
   "room-busy": "目前有另一台裝置正在等待確認，請稍後再試。",
   "room-closed": "建立房間的裝置已離開，請重新加入。",
-  "room-locked": "已多次拒絕加入請求，這個房間已關閉，請重新建立房間。",
+  "room-locked": "加入請求被拒絕或逾時太多次，這個房間已關閉，請重新建立房間。",
   "room-expired": "房間已逾時，請重新建立房間。",
   "join-rejected": "對方拒絕了你的加入請求。",
   "join-timeout": "對方沒有及時確認，請再試一次。",
-  "peer-not-found": "對方已不在房間內。"
+  "peer-not-found": "對方已不在房間內。",
+  "rate-limited": "連線或操作太頻繁，請等一分鐘後再試。"
 };

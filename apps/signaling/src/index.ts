@@ -12,10 +12,19 @@ import {
 
 export interface Env {
   ROOMS: DurableObjectNamespace;
+  // 允許連線的前端網址（逗號分隔），在 wrangler.toml 的 [vars] 設定。沒設定時不檢查。
+  ALLOWED_ORIGINS?: string;
+  // Cloudflare Rate Limiting binding：限制同一個 IP 建立 WebSocket 的頻率（wrangler.toml 的 [[ratelimits]]）。
+  CONNECT_RATE_LIMITER?: RateLimit;
 }
 
 // WebSocket 連上後，必須在這段時間內送出 room:create / room:join，否則直接斷線。
 const REGISTER_TIMEOUT_MS = 10 * 1000;
+
+// 每條連線在一段時間內最多能送幾則訊息。正常配對只會有 offer / answer 加上幾十個 ICE candidate，
+// 超過就是有人在灌訊息（每則訊息都會計入 Durable Object 的用量），直接斷線。
+const MESSAGE_RATE_WINDOW_MS = 10 * 1000;
+const MAX_MESSAGES_PER_WINDOW = 100;
 
 interface SessionInfo {
   socket: WebSocket;
@@ -57,6 +66,39 @@ function isValidPeerId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 64;
 }
 
+// 檢查瀏覽器帶來的 Origin 是否在白名單內。
+// - 瀏覽器一定會帶 Origin，所以這能擋住「別的網站」直接使用我們的 signaling。
+// - 沒有 Origin 的請求（自己寫的程式、測試腳本）放行：它們可以任意偽造 Origin，擋了也沒意義，交給頻率限制處理。
+function isAllowedOrigin(origin: string | null, allowedOrigins: string | undefined): boolean {
+  if (!origin || !allowedOrigins) {
+    return true;
+  }
+
+  return allowedOrigins
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .includes(origin);
+}
+
+// 被頻率限制擋下時，仍然先接受 WebSocket，送出 rate-limited 錯誤再關閉，
+// 這樣前端才讀得到原因並顯示「請稍後再試」；直接回 HTTP 429 的話，瀏覽器只會看到連線失敗。
+function rejectWithRateLimit(): Response {
+  const pair = new WebSocketPair();
+  const serverSocket = pair[1];
+
+  serverSocket.accept();
+  sendTo(serverSocket, {
+    type: "room:error",
+    roomCode: "",
+    code: "rate-limited",
+    message: "Too many connections, please retry later"
+  });
+  closeSocket(serverSocket, 1008, "rate-limited");
+
+  return new Response(null, { status: 101, webSocket: pair[0] });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -76,6 +118,21 @@ export default {
         return json({ message: "WebSocket upgrade required" }, 426);
       }
 
+      if (!isAllowedOrigin(request.headers.get("Origin"), env.ALLOWED_ORIGINS)) {
+        return json({ message: "Origin not allowed" }, 403);
+      }
+
+      // 以 IP 為單位限制建立連線的頻率，降低暴力猜房號與灌連線的速度。
+      // IP 只交給 Cloudflare 的計數器使用，程式不會記錄或保存它。
+      if (env.CONNECT_RATE_LIMITER) {
+        const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
+        const { success } = await env.CONNECT_RATE_LIMITER.limit({ key: clientIp });
+
+        if (!success) {
+          return rejectWithRateLimit();
+        }
+      }
+
       const objectId = env.ROOMS.idFromName(roomCode);
       return env.ROOMS.get(objectId).fetch(request);
     }
@@ -93,7 +150,10 @@ export class RoomDurableObject {
   private creatorPeerId: string | null = null;
   // 已送出加入請求、等待建立者按「允許」的那一位。同一時間只接受一位。
   private pending: PendingJoin | null = null;
+  // 被拒絕或逾時沒人處理的加入請求次數；達到 MAX_JOIN_REJECTIONS 就關閉房間。
   private rejectedCount = 0;
+  // 每條連線在目前時間窗內送了幾則訊息（連線關閉後自動被回收）。
+  private readonly messageCounts = new WeakMap<WebSocket, { windowStart: number; count: number }>();
 
   private lastActivityAt = Date.now();
   private alarmArmed = false;
@@ -183,6 +243,11 @@ export class RoomDurableObject {
   // ---- 訊息處理 ---------------------------------------------------------
 
   private handleMessage(socket: WebSocket, rawData: string | ArrayBuffer): void {
+    if (this.isFlooding(socket)) {
+      this.rejectSocket(socket, "rate-limited", "Too many messages");
+      return;
+    }
+
     if (typeof rawData !== "string") {
       this.sendError(socket, "invalid-message", "Signaling only accepts JSON");
       return;
@@ -329,19 +394,32 @@ export class RoomDurableObject {
       return;
     }
 
-    this.rejectedCount += 1;
     this.rejectSocket(pending.socket, "join-rejected", "Join request rejected");
+    this.countRefusedJoin();
+  }
 
-    // 被拒絕太多次，多半是有人在亂猜短碼：直接關掉這個房間，建立者重新開一間即可。
-    if (this.rejectedCount >= MAX_JOIN_REJECTIONS) {
-      sendTo(socket, {
+  // 被拒絕、或逾時沒人處理的加入請求都算一次。
+  // 逾時也要算：否則有人可以一直送加入請求、讓它逾時，房間就永遠停在 room-busy，真正的加入者進不來。
+  // 次數太多多半是有人在亂猜短碼或騷擾：直接關掉這個房間，建立者重新開一間（新的房號對方不知道）即可。
+  private countRefusedJoin(): void {
+    this.rejectedCount += 1;
+
+    if (this.rejectedCount < MAX_JOIN_REJECTIONS) {
+      return;
+    }
+
+    const creator = this.creatorPeerId ? this.sessions.get(this.creatorPeerId) : undefined;
+
+    if (creator) {
+      sendTo(creator.socket, {
         type: "room:error",
         roomCode: this.roomCode,
         code: "room-locked",
-        message: "Too many rejected join requests"
+        message: "Too many rejected or expired join requests"
       });
-      this.closeRoom();
     }
+
+    this.closeRoom();
   }
 
   private admit(pending: PendingJoin): void {
@@ -370,6 +448,7 @@ export class RoomDurableObject {
     this.pending = null;
     this.rejectSocket(pending.socket, "join-timeout", "Join request timed out");
     this.notifyCreatorCancelled(peerId);
+    this.countRefusedJoin();
   }
 
   private notifyCreatorCancelled(peerId: string): void {
@@ -475,6 +554,20 @@ export class RoomDurableObject {
   private rejectSocket(socket: WebSocket, code: RoomErrorCode, message: string): void {
     this.sendError(socket, code, message);
     closeSocket(socket, 1008, code);
+  }
+
+  // 簡單的固定時間窗計數：同一條連線在 MESSAGE_RATE_WINDOW_MS 內超過 MAX_MESSAGES_PER_WINDOW 則就算灌訊息。
+  private isFlooding(socket: WebSocket): boolean {
+    const now = Date.now();
+    const entry = this.messageCounts.get(socket);
+
+    if (!entry || now - entry.windowStart >= MESSAGE_RATE_WINDOW_MS) {
+      this.messageCounts.set(socket, { windowStart: now, count: 1 });
+      return false;
+    }
+
+    entry.count += 1;
+    return entry.count > MAX_MESSAGES_PER_WINDOW;
   }
 
   private isKnownSocket(socket: WebSocket): boolean {

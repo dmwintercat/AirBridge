@@ -116,7 +116,9 @@ export type RoomErrorCode =
   | "room-expired"
   | "join-rejected"
   | "join-timeout"
-  | "peer-not-found";
+  | "peer-not-found"
+  // 連線或訊息太頻繁，被 signaling 的頻率限制擋下（ROADMAP P1-1）。
+  | "rate-limited";
 
 export type SignalingClientMessage =
   | {
