@@ -416,6 +416,10 @@ export function AirBridgeClient() {
       peer.dispose();
       signaling.dispose();
     };
+    // 這個 effect 只能在 peerId 產生時執行一次：重新執行會關掉 signaling 與 P2P 連線。
+    // 裡面用到的 leaveRoom、handleRoomError 只操作 ref 和 setState（見上方註解），捕捉到第一次的版本也沒問題，
+    // 所以刻意不把它們列進相依陣列。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peerId]);
 
   const handleCreateRoom = () => {
@@ -889,7 +893,11 @@ export function AirBridgeClient() {
                   : ""}
               </div>
 
-              {item.previewUrl ? <img className="preview-image" src={item.previewUrl} alt={item.name} /> : null}
+              {item.previewUrl ? (
+                // 預覽的是收到的檔案（blob: 網址），next/image 的圖片最佳化無法處理，所以直接用 <img>。
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="preview-image" src={item.previewUrl} alt={item.name} />
+              ) : null}
 
               {item.downloadUrl ? (
                 <div className="inline-row">
