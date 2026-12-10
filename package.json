@@ -11,6 +11,11 @@
     "build:web": "npm --workspace @airbridge/web run build",
     "build:signaling": "npm --workspace @airbridge/signaling run build",
     "lint:web": "npm --workspace @airbridge/web run lint",
-    "typecheck": "npm --workspace @airbridge/web run typecheck && npm --workspace @airbridge/signaling run typecheck"
+    "typecheck": "npm --workspace @airbridge/web run typecheck && npm --workspace @airbridge/signaling run typecheck",
+    "test": "vitest run",
+    "lint": "npm run lint:web"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.7"
   }
 }
