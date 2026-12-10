@@ -92,12 +92,13 @@ npm --workspace @airbridge/signaling run dev -- --ip 0.0.0.0
 | `npm test` | Vitest（根目錄 `vitest.config.mts`） | ✅ 38 項通過（2026-12-10，ROADMAP P1-5），約 3～4 秒 |
 | 瀏覽器 E2E | — | ⬜ 沒有：真正的 WebRTC 連線、UI、手機仍靠手動驗證清單 |
 
-`npm test` 包含三組測試：
+`npm test` 包含四組測試：
 
 | 檔案 | 測什麼 |
 | --- | --- |
 | `packages/shared/src/index.test.ts` | 房號產生 / 驗證 / 正規化、顯示用工具 |
 | `apps/web/lib/webrtc/data-channel-protocol.test.ts` | 用模擬 `bufferedAmount` 的假 DataChannel 接起兩端：文字與檔案傳輸、ACK、重複傳同一個檔案、兩端大小檢查、同時接收總量上限、格式錯誤、接收端中止、ACK 逾時、傳送中斷線、`peer-leaving`、釋放 Object URL |
+| `apps/web/lib/i18n.test.ts` | 三種語言每則文案的 `{參數}` 一致、沒有空白文案、語言偵測、`isMessageKey` |
 | `apps/signaling/test/signaling.test.ts` | 用 wrangler 的 `unstable_startWorker` 在本機啟動 Worker + Durable Object，以 WebSocket 測配對、權限檢查、離開與關閉房間、房間鎖定、Origin 白名單、IP 頻率限制、訊息灌爆防護。不需要 Cloudflare 帳號 |
 
 **CI：** `.github/workflows/ci.yml` 在 push 與 PR 時依序執行 `npm ci`、typecheck、lint、test、`build:web`、`build:signaling`（Node 24，與 Vercel 一致），不會部署。2026-12-10 在乾淨的 checkout 照同樣步驟本機跑過一次並通過；**GitHub 上實際執行未驗證**（分支尚未 push）。
@@ -128,7 +129,7 @@ npm run build:signaling
 
 自動化測試不包含瀏覽器與真正的 WebRTC，修改連線、傳輸或畫面後請手動確認：
 
-- [ ] 建立房間 → 另一分頁加入 → 允許 → 兩邊顯示「P2P 已連線」
+- [ ] 建立房間 → 另一分頁加入 → 允許 → 兩邊顯示「已連線」
 - [ ] 傳文字，對方收到
 - [ ] 傳一個數 MB 的檔案，對方下載後內容一致
 - [ ] 拒絕加入請求，加入者看到「對方拒絕了你的加入請求」
@@ -138,8 +139,10 @@ npm run build:signaling
 - [ ] 傳大檔案時讓網路中斷幾秒再恢復（手機關 Wi-Fi 再打開，或用程式把 `iceConnectionState` 模擬成 `disconnected`），畫面顯示「網路不穩，等待恢復」，恢復後傳輸完成；中斷超過 10 秒則顯示失敗
 - [ ] 傳完一個檔案後，再選同一個檔案一次，能再傳一次
 - [ ] 建立者等待加入時看得到 QR Code，手機掃描能打開加入頁面
-- [ ] 按「離開房間」後回到初始畫面，對方也顯示對應的提示
-- [ ] 按「清除已結束的紀錄」後列表清空，進行中的傳輸不受影響
+- [ ] 按「離開」後回到初始畫面，對方也顯示對應的提示
+- [ ] 按「清除已結束」後列表清空，進行中的傳輸不受影響
+- [ ] 切換 EN / 繁中 / 日本語，畫面文字全部跟著換，重新整理後仍是選的語言；兩台裝置用不同語言也能正常配對與傳送
+- [ ] 淺色與深色模式、手機寬度（約 375px）與桌面寬度的排版都正常
 - [ ] 瀏覽器 console 沒有錯誤
 
 本機測試正式 build 時注意：`npm run build:web` 會讀 `apps/web/.env.local`，裡面如果是正式的 signaling 網址，本機測試就會連到正式環境。要連本機 signaling，build 時加上 `NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:8787/ws`。另外 `next start` 的程序名稱是 `next-server`，停止時要確認舊的伺服器真的關掉了（例如 `lsof -nP -iTCP:3000 -sTCP:LISTEN`），否則會繼續提供舊的 build。

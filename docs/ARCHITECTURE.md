@@ -29,7 +29,8 @@ AirBridge/
 │   │   │   ├── globals.css           # 全部樣式
 │   │   │   └── ui/airbridge-client.tsx  # 畫面本體 + 狀態管理 + 串接 signaling / WebRTC
 │   │   ├── lib/
-│   │   │   ├── config.ts             # SIGNALING_URL、狀態文案、錯誤代碼文案
+│   │   │   ├── config.ts             # SIGNALING_URL
+│   │   │   ├── i18n.ts               # 介面文案（en / zh-Hant / ja）、translate()、語言偵測
 │   │   │   ├── signaling-client.ts   # WebSocket 包裝
 │   │   │   └── webrtc/
 │   │   │       ├── airbridge-peer.ts          # RTCPeerConnection 生命週期
@@ -94,6 +95,8 @@ flowchart LR
 flowchart TD
   page["app/page.tsx"] --> client["app/ui/airbridge-client.tsx"]
   client --> config["lib/config.ts"]
+  client --> i18n["lib/i18n.ts"]
+  peer --> i18n
   client --> sc["lib/signaling-client.ts"]
   client --> peer["lib/webrtc/airbridge-peer.ts"]
   peer --> proto["lib/webrtc/data-channel-protocol.ts"]
@@ -108,6 +111,13 @@ flowchart TD
 - `SignalingClient.joinRoom()` 每次建立 / 加入房間都會關掉舊 WebSocket、開一條新的；用 `isCurrent()` 檢查忽略舊連線的延遲事件。
 - `AirBridgePeer` 只在需要時（收到 `peer:joined` 或 `signal:offer`）才建立 `RTCPeerConnection`。
 - `DataChannelProtocol` 透過 React 的 `setTransferItems` 直接更新傳輸列表。
+
+### 4.1 介面語言（2026-12-10 起）
+
+- `lib/i18n.ts` 自己實作，不使用 i18n 套件：英文字典是基準，繁中、日文型別是 `Record<MessageKey, string>`，漏翻會編譯失敗。
+- 第一次開啟時依 `navigator.languages` 決定（`zh*` → 繁中、`ja*` → 日文、其他 → 英文），使用者在頁首切換後存在 `localStorage`（`airbridge.locale`）。語言決定前不渲染文字，避免閃出另一種語言；`<html lang>` 跟著語言改，讓瀏覽器挑對中日文字形。
+- `lib/` 的連線程式（`SignalingClient`、`AirBridgePeer`、`DataChannelProtocol`）只回傳 `MessageKey`（例如 `transfer.interrupted`），畫面才翻譯。`TransferItem.errorMessage` 存的也是 key。
+- DataChannel 的 `transfer-error.message` 傳 key，對方用自己的語言顯示；收到不認得的字串（例如舊版前端傳來的中文）時顯示通用的「傳輸失敗」。
 
 ## 5. 房間配對流程
 
@@ -133,7 +143,7 @@ flowchart TD
 | `room:joined` | 告訴加入者：已被允許 |
 | `peer:joined` / `peer:left` | 對方進入 / 離開 |
 | `signal:*` | 轉送的 signal，`fromPeerId` 由伺服器依連線填入 |
-| `room:error` | 帶 `RoomErrorCode`，前端在 `lib/config.ts` 的 `ROOM_ERROR_COPY` 對應中文文案 |
+| `room:error` | 帶 `RoomErrorCode`，前端在 `lib/i18n.ts` 以 `roomError.<代碼>` 對應目前語言的文案 |
 
 ### 5.2 建房與確認加入
 

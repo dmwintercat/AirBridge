@@ -6,7 +6,7 @@ AirBridge pairs two browsers with a 6-digit room code and then moves everything 
 
 > **Status: early MVP.** The core flow works and is deployed. It has been tested in a desktop Chromium browser and, per a manual test by the owner, between an iPhone (Safari, cellular) and a computer (Wi-Fi). There are known bugs. See [docs/ROADMAP.md](docs/ROADMAP.md) before using it for anything real.
 >
-> The app UI is currently in Traditional Chinese.
+> The UI is available in English, Traditional Chinese and Japanese. It follows your browser language and can be switched in the header.
 
 ## Features
 
@@ -15,7 +15,8 @@ AirBridge pairs two browsers with a 6-digit room code and then moves everything 
 - The room creator must approve each join request after checking a short device code
 - Send plain text, images (with preview) and files up to 100 MB
 - Files are sent in 64 KB chunks with back-pressure on the DataChannel buffer
-- Per-transfer progress, live connection status and a "what to do next" hint
+- Per-transfer progress and a live connection status
+- Minimal, mobile-first interface with automatic light and dark mode
 - Leave a room with one click; clear finished transfers to free memory
 - Nothing is stored: refresh the page and everything is gone
 

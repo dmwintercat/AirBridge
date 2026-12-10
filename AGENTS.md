@@ -22,7 +22,8 @@
 - `apps/web/lib/signaling-client.ts`：WebSocket 包裝。
 - `apps/web/lib/webrtc/airbridge-peer.ts`：`RTCPeerConnection` 生命週期。
 - `apps/web/lib/webrtc/data-channel-protocol.ts`：文字 / 檔案分塊協定。
-- `apps/web/lib/config.ts`：signaling URL、狀態與錯誤代碼的中文文案。
+- `apps/web/lib/config.ts`：signaling URL。
+- `apps/web/lib/i18n.ts`：介面文案（英文、繁中、日文）與翻譯函式。
 
 ## 指令（皆已對照 package.json）
 
@@ -46,7 +47,7 @@ npm test                   # Vitest：shared、DataChannel 協定、signaling �
 1. **保持輕量。** 不要為了小功能引入大型相依（UI 框架、狀態管理、WebRTC 包裝函式庫）。新增相依前先說明理由。
 2. **伺服器不碰檔案內容。** 不要讓 signaling 保存、記錄或中轉任何使用者內容；不要加入 log 使用者 IP 或房號的程式。
 3. **Signaling 不信任客戶端欄位。** 寄件者身分一律用 `getPeerIdBySocket(socket)` 判斷；新的訊息型別也要檢查「這條連線是否有權限」。
-4. **訊息型別改在 shared。** 新增或修改 signaling / DataChannel 訊息時，先改 `packages/shared`，再同時更新兩端；錯誤用 `RoomErrorCode`，中文文案加到 `lib/config.ts` 的 `ROOM_ERROR_COPY`。
+4. **訊息型別改在 shared。** 新增或修改 signaling / DataChannel 訊息時，先改 `packages/shared`，再同時更新兩端；錯誤用 `RoomErrorCode`，文案加到 `lib/i18n.ts`（`roomError.<代碼>`，三種語言都要補）。
 5. **房號長度用 `ROOM_CODE_LENGTH`**，不要寫死 `6`；房號驗證用 `isValidRoomCode()` / `normalizeRoomCode()`。
 6. **只有建立者送 offer。** 不要改成雙方都能發起，除非同時處理 glare。
 7. **保留中文教學註解。** 程式碼中的中文註解是給學習者看的，修改時同步更新，不要刪除；新程式碼的註解也用繁體中文。
@@ -66,6 +67,7 @@ npm test                   # Vitest：shared、DataChannel 協定、signaling �
 - 建立者離開時 signaling 會關閉整個房間（`room-closed`）。
 - ICE `disconnected` 有 10 秒寬限期（`webrtc-reconnecting`）。P2P 已建立時（含寬限期）signaling 斷線、`room-closed`、`peer:left` 都不會立刻拆掉 P2P；判斷「P2P 已建立」用 `isPeerConnectionEstablished()`，不要只比對 `webrtc-connected`。
 - 部分檔案有 UTF-8 BOM，維持原樣即可。
+- **介面文字不要寫死在程式裡。** 一律在 `lib/i18n.ts` 新增 key（先加英文，TypeScript 會要求繁中、日文也補上），畫面用 `t(key)` 顯示。`lib/` 的連線程式只回傳 `MessageKey`，不要回傳任何語言的句子；DataChannel 的 `transfer-error` 也只傳 key，讓兩台裝置各用自己的語言顯示。文案中的 `{參數}` 三種語言要一致（`i18n.test.ts` 會檢查）。
 - 修改 `NEXT_PUBLIC_SIGNALING_URL` 後要重新 build，它在建置時寫入 bundle。
 - **部署**：前端在 Vercel（CLI 手動部署，沒有連 GitHub），signaling 在 Cloudflare Workers。Vercel 指令一定要在**專案根目錄**執行；Vercel 專案的 Root Directory 是 `apps/web`、Install Command 是 `cd ../.. && npm install`，改掉會讓 build 找不到 `@airbridge/shared`。完整步驟與遇過的問題見 `docs/DEVELOPMENT.md` 第 7 節。
 - **部署是對外動作**：執行 `wrangler deploy` 或 `vercel deploy --prod` 前要先取得使用者同意。登入（`wrangler login`、`vercel login`）需要使用者在瀏覽器授權。
