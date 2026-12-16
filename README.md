@@ -12,7 +12,7 @@ AirBridge pairs two browsers with a 6-digit room code and then moves everything 
 
 - Create a temporary room and get a 6-digit numeric code plus a share link
 - Join by typing the code, opening the link (`?room=123456`) or scanning the QR code shown to the creator
-- The room creator must approve each join request after checking a short device code
+- Scanning the creator's QR code connects right away (it carries a one-time invite token); joining by code or link requires the creator to approve after checking a short device code
 - Send plain text, images (with preview) and files up to 100 MB
 - Files are sent in 64 KB chunks with back-pressure on the DataChannel buffer
 - Per-transfer progress and a live connection status

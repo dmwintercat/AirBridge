@@ -127,8 +127,9 @@ flowchart TD
 
 | type | 用途 |
 | --- | --- |
-| `room:create` | 建立者註冊房間 |
-| `room:join` | 加入者請求加入 |
+| `room:create` | 建立者註冊房間；可帶 `inviteToken`（QR Code 邀請碼） |
+| `room:join` | 加入者請求加入；掃 QR Code 時帶 `inviteToken` |
+| `room:invite` | 建立者換一組新的邀請碼（只接受建立者那條連線） |
 | `join:decision` | 建立者允許 / 拒絕（`approved: boolean`） |
 | `signal:offer` / `signal:answer` / `signal:ice-candidate` | WebRTC signaling，需帶 `toPeerId` |
 
@@ -141,7 +142,7 @@ flowchart TD
 | `join:request` | 告訴建立者：有裝置想加入 |
 | `join:cancelled` | 待確認的請求已取消（逾時或對方離開） |
 | `room:joined` | 告訴加入者：已被允許 |
-| `peer:joined` / `peer:left` | 對方進入 / 離開 |
+| `peer:joined` / `peer:left` | 對方進入 / 離開；`peer:joined` 的 `viaInvite: true` 表示對方用 QR Code 直接加入 |
 | `signal:*` | 轉送的 signal，`fromPeerId` 由伺服器依連線填入 |
 | `room:error` | 帶 `RoomErrorCode`，前端在 `lib/i18n.ts` 以 `roomError.<代碼>` 對應目前語言的文案 |
 
@@ -188,6 +189,16 @@ sequenceDiagram
     DO-->>A: join:cancelled
   end
 ```
+
+### 5.2.1 掃 QR Code 免確認（2026-12-10 起）
+
+- 建立者建立房間時用 Web Crypto 產生 128-bit 的一次性邀請碼（`createInviteToken()`，32 個 hex 字元），隨 `room:create` 送給 DO。
+- QR Code 的內容是 `?room=<房號>#invite=<邀請碼>`；畫面上可以複製的分享連結**不含**邀請碼，所以手動輸入房號、轉傳連結的人仍要建立者按「允許」。
+- 邀請碼放在網址 `#` 後面：瀏覽器不會把它送給 Vercel。加入者讀出後立刻從網址列移除，並放在 `room:join` 的 WebSocket 訊息裡送出（不放在 WebSocket 網址上，避免出現在請求紀錄）。已經開著頁面時再掃描只會改變 `#`，前端另外監聽 `hashchange`。
+- DO 收到相符的邀請碼（逐字元比對完，不提早結束）就直接 `admit`，並清掉邀請碼（只能用一次）；建立者收到 `peer:joined`（`viaInvite: true`）後產生新的邀請碼並送 `room:invite`，QR Code 更新，之後可以再掃。
+- 如果有別人正在等確認，掃碼的人優先：等待中的請求收到 `room-busy`，建立者收到 `join:cancelled`；這不計入 `MAX_JOIN_REJECTIONS`。
+- 邀請碼錯誤、格式不對或已用過時不回報錯誤，直接走一般的等待確認流程，不透露任何資訊。
+- 取捨：看得到建立者螢幕上 QR Code 的人可以不經確認就加入。因為邀請碼只能用一次，被別人搶先掃走時，建立者自己的裝置會變成需要確認（看得到陌生的裝置），可以離開房間重新建立。
 
 ### 5.3 Signaling 伺服器的檢查規則
 

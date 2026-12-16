@@ -4,6 +4,13 @@
 
 ## [未發布] — `six-digit-room-code` 分支
 
+### 2026-12-10 — 掃 QR Code 免確認（ROADMAP P2-9）
+
+- 專案擁有者決定：只有掃 QR Code 免確認，手動輸入房號與複製的分享連結仍要按「允許」。
+- QR Code 帶一次性 128-bit 邀請碼（放在網址 `#` 後面，不會送給網站伺服器）；signaling 比對相符就直接加入並作廢邀請碼，建立者再換一組新的（新訊息 `room:invite`，只接受建立者）。錯誤或用過的邀請碼改走一般確認流程。掃碼加入會取消別人正在等待的請求，不計入拒絕次數。
+- 協定改版：`room:create` / `room:join` 加上選用欄位 `inviteToken`、新增 `room:invite`、`peer:joined` 加上 `viaInvite`。舊版 signaling 會忽略新欄位，但不認得 `room:invite`，所以**前端與 signaling 要一起部署**。
+- 測試：shared 邀請碼 2 項、signaling 整合 7 項，共 52 項通過。本機兩分頁驗證直接連線、已開頁面再掃、用過的邀請碼改為需要確認、換新邀請碼後可再掃與傳文字。4 次本機嘗試中有 1 次雙方停在 ICE checking（signaling 交換已完成），之後 3 次都正常，原因未查明。**未部署；手機未驗證。**
+
 ### 2026-12-10 — 介面重新設計、三種語言、隱私說明、MIT 授權（ROADMAP P1-11、P1-12、P1-14、P2-5）
 
 - **授權（P1-12）**：專案擁有者決定採用 MIT，新增 `LICENSE`。
