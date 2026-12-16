@@ -51,7 +51,7 @@ npm test                   # Vitest：shared、DataChannel 協定、signaling �
 5. **房號長度用 `ROOM_CODE_LENGTH`**，不要寫死 `6`；房號驗證用 `isValidRoomCode()` / `normalizeRoomCode()`。
 6. **只有建立者送 offer。** 不要改成雙方都能發起，除非同時處理 glare。
 7. **保留中文教學註解。** 程式碼中的中文註解是給學習者看的，修改時同步更新，不要刪除；新程式碼的註解也用繁體中文。
-8. **文件語言。** `README.md` 用英文；`AGENTS.md` 與 `docs/` 用繁體中文，技術名詞保留英文。
+8. **文件語言。** `README.md` 用英文，另有繁中版 `README.zh-TW.md` 與日文版 `README.ja.md`，三份開頭都有語言切換連結；修改 README 時三份要同步更新。`AGENTS.md` 與 `docs/` 用繁體中文，技術名詞保留英文。
 9. **不要 commit**：`apps/web/.env.local`、`*.tsbuildinfo`、`.next/`、`.wrangler/`、`node_modules/`。
 10. **Git**：不要自動 push、不要合併到 `main`、不要改寫既有 commit。功能修改與文件修改分開 commit。
 11. **不要捏造。** 文件中的功能、測試結果與歷史必須對得上程式碼與 Git 紀錄；沒驗證的事寫明「未驗證」。

@@ -1,5 +1,7 @@
 # AirBridge
 
+**English** | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+
 Send text, images and small files between two devices straight from the browser. No app, no account, and your files never touch a server.
 
 AirBridge pairs two browsers with a 6-digit room code and then moves everything over a direct WebRTC DataChannel. A tiny Cloudflare Worker only helps the two sides find each other.
