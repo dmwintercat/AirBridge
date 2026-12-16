@@ -190,7 +190,7 @@ sequenceDiagram
   end
 ```
 
-### 5.2.1 掃 QR Code 免確認（2026-12-10 起）
+### 5.2.1 掃 QR Code 免確認（2026-12-16 起）
 
 - 建立者建立房間時用 Web Crypto 產生 128-bit 的一次性邀請碼（`createInviteToken()`，32 個 hex 字元），隨 `room:create` 送給 DO。
 - QR Code 的內容是 `?room=<房號>#invite=<邀請碼>`；畫面上可以複製的分享連結**不含**邀請碼，所以手動輸入房號、轉傳連結的人仍要建立者按「允許」。
