@@ -362,7 +362,7 @@ AirBridge 的價值在於**輕量、免安裝、不經伺服器**。新增功能
 | P2-5 英文介面 / i18n | ✅ 2026-12-10 完成：英文、繁中、日文（`lib/i18n.ts`，不使用套件）。依瀏覽器語言自動選擇、可切換並記住；連線程式改成回傳文案代碼。本機驗證；日文未經母語者校對 | README 已是英文，擴大使用者 | `apps/web/lib/i18n.ts` | 中 | 低 |
 | P2-6 拆分 `airbridge-client.tsx` | 約 710 行 | 把連線狀態機抽成 hook，UI 拆成小元件，方便測試 | `apps/web/app/ui/` | 中 | 低（需配合測試避免退化） |
 | P2-7 宣告 workspace 相依、統一 tsconfig | 未宣告 | 避免依賴 hoisting 的隱性行為 | `apps/*/package.json`、`apps/web/tsconfig.json` | 低 | 低 |
-| P2-9 掃 QR Code 免確認 | 🟡 2026-12-16 已實作，未部署：QR Code 帶一次性邀請碼，掃碼直接連線；可複製的分享連結不帶（專案擁有者決定）。手機未驗證 | 面對面或自己的兩台裝置不用再按「允許」 | `packages/shared`、`apps/signaling`、`airbridge-client.tsx` | 中 | 低（看得到 QR Code 的人可以直接加入；邀請碼只能用一次） |
+| P2-9 掃 QR Code 免確認 | 🟡 2026-12-16 已實作並部署：QR Code 帶一次性邀請碼，掃碼直接連線；可複製的分享連結不帶（專案擁有者決定）。手機未驗證 | 面對面或自己的兩台裝置不用再按「允許」 | `packages/shared`、`apps/signaling`、`airbridge-client.tsx` | 中 | 低（看得到 QR Code 的人可以直接加入；邀請碼只能用一次） |
 | P2-8 依 DTLS fingerprint 產生驗證碼 | 未實現 | 讓「裝置代號」真正能防中間人 | `airbridge-peer.ts`、`airbridge-client.tsx` | 中 | 中（不同瀏覽器取得 fingerprint 的方式需驗證） |
 
 ### P3：長期方向與實驗性功能
