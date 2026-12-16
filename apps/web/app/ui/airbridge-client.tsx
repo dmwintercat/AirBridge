@@ -124,6 +124,8 @@ export function AirBridgeClient() {
   const [inviteToken, setInviteToken] = useState("");
   // 剛按下「複製」的文字訊息，用來短暫顯示「已複製」。
   const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
+  // 網址帶 ?debug 時才在頁尾顯示技術資訊（Peer ID、signaling 網址），一般使用者看不到。
+  const [showDebug, setShowDebug] = useState(false);
 
   const signalingRef = useRef<SignalingClient | null>(null);
   const peerRef = useRef<AirBridgePeer | null>(null);
@@ -147,6 +149,8 @@ export function AirBridgeClient() {
 
     const url = new URL(window.location.href);
     url.searchParams.set("room", roomCode);
+    // 除錯用的參數不要跟著分享出去。
+    url.searchParams.delete("debug");
     return url.toString();
   }, [roomCode]);
 
@@ -183,6 +187,8 @@ export function AirBridgeClient() {
     if (roomFromUrl) {
       setJoinCode(normalizeRoomCode(roomFromUrl));
     }
+
+    setShowDebug(new URLSearchParams(window.location.search).has("debug"));
 
     // 從 QR Code 打開的頁面：先記下邀請碼，等 signaling 準備好再自動加入（見下方的 useEffect）。
     scannedInviteRef.current = takeInviteFromUrl();
@@ -1000,21 +1006,26 @@ export function AirBridgeClient() {
         )}
       </main>
 
-      {/* 頁尾：隱私說明（ROADMAP P1-11）、技術資訊與授權。內容要和實際行為一致，不誇大。 */}
+      {/* 頁尾：隱私與安全說明（ROADMAP P1-11）。內容要和實際行為一致，不誇大。 */}
       <footer className="footer">
         <details className="privacy">
           <summary>{t("privacy.title")}</summary>
-          <p>{t("privacy.direct")}</p>
-          <p>{t("privacy.servers")}</p>
-          <p>{t("privacy.deviceCode")}</p>
-          <p>{t("privacy.noRelay")}</p>
-          <details className="tech">
-            <summary>{t("privacy.tech")}</summary>
+          <ul className="privacy-list">
+            <li>{t("privacy.direct")}</li>
+            <li>{t("privacy.servers")}</li>
+            <li>{t("privacy.qr")}</li>
+            <li>{t("privacy.deviceCode")}</li>
+            <li>{t("privacy.noRelay")}</li>
+          </ul>
+        </details>
+        {/* 技術資訊只在網址帶 ?debug 時顯示，排查連線問題用。 */}
+        {showDebug ? (
+          <div className="debug-info">
+            <strong>{t("debug.title")}</strong>
             <p>Peer ID: {peerId}</p>
             <p>Signaling: {SIGNALING_URL}</p>
-          </details>
-        </details>
-        <p className="footer-meta">{t("footer.license")}</p>
+          </div>
+        ) : null}
       </footer>
     </div>
   );

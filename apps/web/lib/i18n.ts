@@ -74,16 +74,13 @@ const en = {
     "Some networks (office, school or mobile) block direct connections between devices. Try again, or put both devices on the same Wi-Fi.",
   "failed.retry": "Start over",
 
-  "privacy.title": "Privacy & how it works",
-  "privacy.direct":
-    "Files and messages go directly between the two devices over an encrypted WebRTC connection. They are never uploaded to or stored on a server.",
-  "privacy.servers":
-    "To connect the devices, a small server on Cloudflare passes connection details between them, and a Google STUN server helps each device find its network address. These services, and the other device, can see your IP address.",
-  "privacy.deviceCode":
-    "Checking the device code helps you make sure you're connecting to the right device, but it can't fully protect against a compromised connection server.",
-  "privacy.noRelay": "There is no relay server, so on some networks the devices can't connect to each other.",
-  "privacy.tech": "Technical details",
-  "footer.license": "Open source · MIT License",
+  "privacy.title": "Privacy & security",
+  "privacy.direct": "Files and messages travel directly between devices over an encrypted peer-to-peer connection. They are never routed through or stored on a server.",
+  "privacy.servers": "To set up the connection, a pairing server (Cloudflare) and a STUN server (Google) process connection details. These services and the other device can see your IP address.",
+  "privacy.qr": "Anyone who scans the QR code joins without approval. Only let devices you trust scan it.",
+  "privacy.deviceCode": "The device code confirms which device is joining, but it cannot protect against a compromised pairing server.",
+  "privacy.noRelay": "No relay server is used, so some networks may block the connection.",
+  "debug.title": "Technical details",
 
   "stage.idle": "Not connected",
   "stage.signaling-connecting": "Connecting…",
@@ -230,14 +227,13 @@ const zhHant: Record<MessageKey, string> = {
   "failed.hint": "有些網路（公司、學校或行動網路）會擋住裝置之間的直接連線。請再試一次，或讓兩台裝置連同一個 Wi-Fi。",
   "failed.retry": "重新開始",
 
-  "privacy.title": "隱私與運作方式",
-  "privacy.direct": "檔案和訊息透過加密的 WebRTC 連線，直接在兩台裝置之間傳送，不會上傳或儲存在任何伺服器。",
-  "privacy.servers":
-    "為了讓兩台裝置接上線，Cloudflare 上的小型伺服器會轉送連線資訊，Google 的 STUN 伺服器會協助裝置找到自己的網路位址。這些服務和對方裝置都看得到你的 IP 位址。",
-  "privacy.deviceCode": "核對裝置代號可以幫你確認連到的是正確的裝置，但無法完全防止連線伺服器本身被入侵的情況。",
-  "privacy.noRelay": "目前沒有中繼伺服器，所以在某些網路環境下兩台裝置會連不上。",
-  "privacy.tech": "技術資訊",
-  "footer.license": "開放原始碼 · MIT 授權",
+  "privacy.title": "隱私與安全",
+  "privacy.direct": "檔案與訊息透過加密的點對點連線在裝置間直接傳輸，不經伺服器轉送，也不會被儲存。",
+  "privacy.servers": "建立連線時，配對伺服器（Cloudflare）與 STUN 伺服器（Google）會處理連線資訊；這些服務及對方裝置可得知你的 IP 位址。",
+  "privacy.qr": "掃描 QR Code 的裝置可直接加入房間，無需確認，請只讓信任的裝置掃描。",
+  "privacy.deviceCode": "裝置代號用於確認加入的裝置，但無法防範配對伺服器遭入侵的情況。",
+  "privacy.noRelay": "本服務不使用中繼伺服器，部分網路環境可能無法建立連線。",
+  "debug.title": "技術資訊",
 
   "stage.idle": "尚未連線",
   "stage.signaling-connecting": "連線中…",
@@ -382,16 +378,13 @@ const ja: Record<MessageKey, string> = {
     "会社・学校・モバイル回線などでは、デバイス同士の直接接続がブロックされることがあります。もう一度試すか、両方のデバイスを同じ Wi-Fi に接続してください。",
   "failed.retry": "やり直す",
 
-  "privacy.title": "プライバシーと仕組み",
-  "privacy.direct":
-    "ファイルとメッセージは暗号化された WebRTC 接続で 2 台のデバイス間を直接やり取りします。サーバーにアップロード・保存されることはありません。",
-  "privacy.servers":
-    "接続のために、Cloudflare 上の小さなサーバーが接続情報を中継し、Google の STUN サーバーが各デバイスのネットワークアドレスの確認を手伝います。これらのサービスと相手のデバイスには、あなたの IP アドレスが見えます。",
-  "privacy.deviceCode":
-    "デバイスコードを確認すると正しい相手に接続しているか確かめられますが、接続サーバー自体が侵害された場合まで完全に防ぐことはできません。",
-  "privacy.noRelay": "中継サーバーがないため、ネットワークによってはデバイス同士が接続できないことがあります。",
-  "privacy.tech": "技術情報",
-  "footer.license": "オープンソース · MIT ライセンス",
+  "privacy.title": "プライバシーとセキュリティ",
+  "privacy.direct": "ファイルとメッセージは、暗号化されたピアツーピア接続でデバイス間を直接送信されます。サーバーを経由したり、保存されたりすることはありません。",
+  "privacy.servers": "接続の確立時に、ペアリングサーバー（Cloudflare）と STUN サーバー（Google）が接続情報を処理します。これらのサービスと相手のデバイスには、お使いの IP アドレスが通知されます。",
+  "privacy.qr": "QR コードを読み取ったデバイスは、承認なしでルームに参加できます。信頼できるデバイスにのみ読み取らせてください。",
+  "privacy.deviceCode": "デバイスコードで参加するデバイスを確認できますが、ペアリングサーバーが侵害された場合の保護にはなりません。",
+  "privacy.noRelay": "中継サーバーを使用していないため、ネットワーク環境によっては接続できない場合があります。",
+  "debug.title": "技術情報",
 
   "stage.idle": "未接続",
   "stage.signaling-connecting": "接続中…",

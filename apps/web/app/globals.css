@@ -716,27 +716,31 @@ summary:focus-visible {
   color: var(--text-muted);
 }
 
-.privacy summary,
-.tech summary {
+.privacy summary {
   cursor: pointer;
   color: var(--text);
   font-weight: 500;
 }
 
-.privacy p {
-  margin-top: 10px;
+.privacy-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.tech {
-  margin-top: 12px;
-}
-
-.tech p {
+/* 網址帶 ?debug 時才出現的技術資訊。 */
+.debug-info {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   font-family: var(--mono);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.footer-meta {
-  margin-top: 14px;
+.debug-info p {
+  margin-top: 4px;
 }
