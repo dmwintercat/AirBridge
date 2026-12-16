@@ -1,185 +1,115 @@
-﻿# AirBridge
+# AirBridge
 
-AirBridge 是一個以 **純 WebRTC DataChannel** 為核心的瀏覽器傳輸 MVP，目標是在不安裝 App、不做檔案中轉的前提下，讓兩台裝置透過網頁互傳文字、圖片與小型檔案。
+Send text, images and small files between two devices straight from the browser. No app, no account, and your files never touch a server.
 
-這個版本刻意保持簡單：
+AirBridge pairs two browsers with a 6-digit room code and then moves everything over a direct WebRTC DataChannel. A tiny Cloudflare Worker only helps the two sides find each other.
 
-- 不做帳號系統
-- 不做永久儲存
-- 不做檔案 relay
-- 不做 TURN fallback
-- 僅支援雙人房
-- 僅支援 10MB 以下的小型圖片或檔案
+> **Status: early MVP.** The core flow works and is deployed. It has been tested in a desktop Chromium browser and, per a manual test by the owner, between an iPhone (Safari, cellular) and a computer (Wi-Fi). There are known bugs. See [docs/ROADMAP.md](docs/ROADMAP.md) before using it for anything real.
+>
+> The UI is available in English, Traditional Chinese and Japanese. It follows your browser language and can be switched in the header.
 
-## 功能說明
+## Features
 
-- 建立臨時房間，取得短碼與分享連結
-- 使用短碼或連結加入房間
-- 使用 WebRTC DataChannel 傳送：
-  - 純文字
-  - 圖片
-  - 一般檔案
-- 檔案先送 metadata，再送 chunk
-- 傳送時依照 `bufferedAmount` 做流量控制，避免 DataChannel 堵塞
-- 接收圖片後可直接預覽
-- 接收其他檔案後可直接下載
-- UI 明確區分 signaling、配對、連線、傳輸進度、成功與失敗
+- Create a temporary room and get a 6-digit numeric code plus a share link
+- Join by typing the code, opening the link (`?room=123456`) or scanning the QR code shown to the creator
+- Scanning the creator's QR code connects right away (it carries a one-time invite token); joining by code or link requires the creator to approve after checking a short device code
+- Send plain text, images (with preview) and files up to 100 MB
+- Files are sent in 64 KB chunks with back-pressure on the DataChannel buffer
+- Per-transfer progress and a live connection status
+- Minimal, mobile-first interface with automatic light and dark mode
+- Leave a room with one click; clear finished transfers to free memory
+- Nothing is stored: refresh the page and everything is gone
 
-## 為何選純 WebRTC
+## How it works
 
-這個專案的核心目標是「接近完全免費」與「檔案內容不經過伺服器」。
-
-因此這個 MVP 採用：
-
-- 前端：Next.js
-- signaling：Cloudflare Workers + Durable Object
-- 傳輸：WebRTC DataChannel
-- NAT 穿透：公開免費 STUN
-
-signaling 只交換 `offer / answer / ICE candidates`，不保存任何檔案內容。
-
-## 專案結構
-
-```text
-apps/
-  web/          Next.js 前端
-  signaling/    Cloudflare Worker + Durable Object signaling
-packages/
-  shared/       共用型別、常數、事件 schema
+```mermaid
+flowchart LR
+  A["Browser A<br/>(creator)"] <-->|"WebSocket: room control,<br/>SDP, ICE candidates"| S["Cloudflare Worker<br/>+ Durable Object per room"]
+  B["Browser B<br/>(joiner)"] <-->|WebSocket| S
+  A <==>|"WebRTC DataChannel<br/>text and files (P2P, DTLS)"| B
 ```
 
-## 系統架構
+1. A creates a room. B asks to join with the same code.
+2. A sees B's device code and clicks **Allow**.
+3. The Worker relays the WebRTC offer, answer and ICE candidates.
+4. Once the DataChannel opens, all content flows directly between the two browsers.
 
-1. 使用者 A 建立房間，前端連上 signaling。
-2. 使用者 B 用短碼或分享連結加入同一房間。
-3. signaling 服務只轉送：
-   - room create / join
-   - offer
-   - answer
-   - ICE candidate
-   - peer left
-4. 兩端建立 WebRTC `RTCPeerConnection`。
-5. DataChannel 開啟後，所有文字、圖片、檔案都只走 P2P。
+There is no TURN server, so connections across strict NATs or corporate networks may fail.
 
-## 傳輸協定
+## Project layout
 
-### 文字
+```text
+apps/web/          Next.js front end
+apps/signaling/    Cloudflare Worker + Durable Object signaling server
+packages/shared/   Types, constants and message schemas shared by both apps
+docs/              Detailed documentation (Traditional Chinese)
+```
 
-文字訊息使用單筆 JSON envelope：
+## Quick start
 
-- `type: "text"`
-- `text`
-- `createdAt`
-
-### 檔案 metadata
-
-在傳送任何二進位內容前，先送：
-
-- `type: "file-meta"`
-- `transferId`
-- `name`
-- `size`
-- `mimeType`
-- `kind`
-
-### 檔案 chunk
-
-chunk 本體走二進位訊框，前 36 bytes 放 `transferId`，後面接實際 chunk。
-
-這樣做的目的，是讓接收端能快速知道每個 chunk 屬於哪一個傳輸項目，而不必把每個 chunk 都包成大型 JSON。
-
-### 傳輸完成
-
-當所有 chunk 傳送完畢後，再送：
-
-- `type: "file-complete"`
-- `transferId`
-
-### 流量控制
-
-為了避免一次把太多資料塞進 DataChannel：
-
-- 設定 `bufferedAmountLowThreshold`
-- 當 `bufferedAmount` 超過上限時暫停送出
-- 等到 `bufferedamountlow` 事件或水位下降後再繼續
-
-## 本地執行方式
-
-### 需求
-
-- Node.js 20+
-- npm 10+
-- Cloudflare 帳號
-- Wrangler CLI
-
-### 安裝
+Requires Node.js and npm. Tested with Node.js 24 and npm 11; the minimum version has not been verified.
 
 ```bash
 npm install
 ```
 
-### 啟動前端
-
-```bash
-npm run dev:web
-```
-
-### 啟動 signaling
+Start the signaling server (http://127.0.0.1:8787):
 
 ```bash
 npm run dev:signaling
 ```
 
-## 環境變數
-
-前端需要設定：
+In a second terminal, start the web app (http://localhost:3000):
 
 ```bash
-NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:8787/ws
+npm run dev:web
 ```
 
-正式部署時改成你的 Worker 網址，例如：
+Open http://localhost:3000 in two browser tabs: create a room in one, open the share link in the other, then approve the request.
 
-```bash
-NEXT_PUBLIC_SIGNALING_URL=wss://airbridge-signaling.your-subdomain.workers.dev/ws
-```
+The web app reads the signaling URL from `NEXT_PUBLIC_SIGNALING_URL` (default `ws://127.0.0.1:8787/ws`). Put it in `apps/web/.env.local`.
 
-## Cloudflare signaling 部署
+## Scripts
 
-1. 進入 signaling 專案：
+| Command | What it does |
+| --- | --- |
+| `npm run dev:web` | Next.js dev server |
+| `npm run dev:signaling` | `wrangler dev` for the signaling Worker |
+| `npm run typecheck` | `tsc --noEmit` for the web app and the Worker |
+| `npm run build:web` | Production build of the web app |
+| `npm run build:signaling` | `wrangler deploy --dry-run` (bundles, does not deploy) |
+| `npm run lint` | ESLint for the web app (no warnings allowed) |
+| `npm test` | Vitest: shared helpers, the DataChannel protocol, and signaling integration tests (starts a local Worker) |
 
-```bash
-cd apps/signaling
-```
+GitHub Actions runs typecheck, lint, tests and both builds on every push and pull request. There are no browser end-to-end tests; WebRTC and phones are still tested by hand.
 
-2. 登入 Cloudflare：
+## Deployment
 
-```bash
-npx wrangler login
-```
+- **Signaling:** `cd apps/signaling`, then `npx wrangler login` and `npx wrangler deploy`. Point `NEXT_PUBLIC_SIGNALING_URL` at `wss://<your-worker>/ws`.
+- **Web app:** deployed on Vercel (https://airbridge-jade.vercel.app) with the Vercel CLI from the repo root: `npx vercel@latest deploy --prod`. The Vercel project uses Root Directory `apps/web` and installs from the repo root. Settings are listed in the docs.
 
-3. 建立 Durable Object migration 後部署：
+Details and current limitations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-```bash
-npx wrangler deploy
-```
+## Known limitations
 
-4. 把部署後的 `/ws` 網址填入前端的 `NEXT_PUBLIC_SIGNALING_URL`
+- Two devices per room only
+- Files up to 100 MB, held fully in memory on the receiving side
+- No TURN fallback
+- The signaling server only accepts browsers from the origins listed in `apps/signaling/wrangler.toml` (`ALLOWED_ORIGINS`) and rate-limits connections per IP; update the list if you host the web app elsewhere
 
-## 已知限制
+## Documentation
 
-- 沒有 TURN，所以跨網路不保證 100% 連線成功
-- 某些公司網路、校園網路、對稱 NAT 環境可能失敗
-- 僅支援雙人房
-- 僅支援 10MB 以下小檔案
-- 不保存歷史訊息與檔案
-- 重新整理頁面或離開房間後，暫存狀態會消失
+| Document | Contents |
+| --- | --- |
+| [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) | Goals, features and what is verified |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, protocols and data flow |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setup, testing, building and deployment |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Known bugs, risks and priorities |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | History from the Git log |
+| [AGENTS.md](AGENTS.md) | Rules for AI coding agents working on this repo |
 
-## 後續可擴充方向
+The detailed docs are written in Traditional Chinese with technical terms in English.
 
-- 加入 TURN 以提高跨網路成功率
-- 加入端到端加密驗證提示
-- 加入 QR Code 分享連結
-- 增加重傳、續傳與多人房
-- 把圖片縮圖與訊息列表做得更完整
+## License
 
+[MIT](LICENSE)

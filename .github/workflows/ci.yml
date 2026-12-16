@@ -1,0 +1,28 @@
+# 每次 push 或開 PR 時自動檢查：型別、lint、測試、前端與 signaling 的建置。
+# 不會部署任何東西（build:signaling 是 wrangler deploy --dry-run）。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # 與 Vercel 專案設定的 Node.js 版本一致（24.x）。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # 包含 signaling 整合測試：會用 wrangler 在 CI 機器上啟動本機 Worker，不需要 Cloudflare 帳號。
+      - run: npm test
+      - run: npm run build:web
+      - run: npm run build:signaling
