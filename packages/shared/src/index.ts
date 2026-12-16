@@ -17,6 +17,9 @@ export const MAX_SIGNALING_MESSAGE_CHARS = 64 * 1024;
 export const FILE_ACK_TIMEOUT_MS = 30 * 1000;
 // ICE 回報 disconnected（網路暫時中斷）後，等它自己恢復的最長時間；超過才視為連線失敗。
 export const ICE_DISCONNECTED_GRACE_MS = 10 * 1000;
+// QR Code 邀請碼：16 bytes（128 bits）亂數的 hex 字串。帶著正確邀請碼加入的裝置不用建立者按「允許」。
+// 長度夠長，猜中的機率可以忽略；只放在 QR Code 裡，手動輸入房號或複製的連結都沒有。
+export const INVITE_TOKEN_LENGTH = 32;
 
 export type ConnectionStage =
   | "idle"
@@ -125,11 +128,21 @@ export type SignalingClientMessage =
       type: "room:create";
       roomCode: string;
       peerId: string;
+      // QR Code 用的一次性邀請碼（見 INVITE_TOKEN_LENGTH）。
+      inviteToken?: string;
     }
   | {
       type: "room:join";
       roomCode: string;
       peerId: string;
+      // 掃 QR Code 進來時才會有；正確就直接加入，不正確或已用過就照一般流程等待確認。
+      inviteToken?: string;
+    }
+  | {
+      // 建立者換一組新的邀請碼（上一組被用掉之後，讓 QR Code 可以再用）。只接受建立者送出。
+      type: "room:invite";
+      roomCode: string;
+      inviteToken: string;
     }
   | {
       type: "join:decision";
@@ -190,6 +203,8 @@ export type SignalingServerMessage =
       type: "peer:joined";
       roomCode: string;
       peerId: string;
+      // 對方是用 QR Code 邀請碼直接加入的（建立者沒有按「允許」），畫面用來顯示提示。
+      viaInvite?: boolean;
     }
   | {
       type: "peer:left";
@@ -296,6 +311,23 @@ export function createPeerId(): string {
 
 export function createTransferId(): string {
   return createUuidLikeId();
+}
+
+// 產生 QR Code 邀請碼：一定要用 Web Crypto 的安全亂數，不能用 Math.random()。
+export function createInviteToken(): string {
+  const webCrypto = globalThis.crypto;
+
+  if (!webCrypto || typeof webCrypto.getRandomValues !== "function") {
+    throw new Error("Web Crypto is not available");
+  }
+
+  const bytes = new Uint8Array(INVITE_TOKEN_LENGTH / 2);
+  webCrypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function isValidInviteToken(value: unknown): value is string {
+  return typeof value === "string" && new RegExp(`^[0-9a-f]{${INVITE_TOKEN_LENGTH}}$`).test(value);
 }
 
 // 加入確認時，雙方畫面都顯示這個短代號，讓使用者核對是不是自己的另一台裝置。

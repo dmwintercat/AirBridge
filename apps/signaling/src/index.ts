@@ -4,6 +4,7 @@ import {
   MAX_SIGNALING_MESSAGE_CHARS,
   ROOM_IDLE_TTL_MS,
   ROOM_WAITING_TTL_MS,
+  isValidInviteToken,
   isValidRoomCode,
   type RoomErrorCode,
   type SignalingClientMessage,
@@ -35,6 +36,22 @@ interface PendingJoin {
   peerId: string;
   socket: WebSocket;
   timer: ReturnType<typeof setTimeout>;
+}
+
+// 比對邀請碼時每個字元都比完，不在第一個不同的字元就提早結束，
+// 避免攻擊者用「回應快慢」一個字元一個字元猜出邀請碼（timing attack）。
+function inviteTokensMatch(expected: string, received: string): boolean {
+  if (expected.length !== received.length) {
+    return false;
+  }
+
+  let difference = 0;
+
+  for (let index = 0; index < expected.length; index += 1) {
+    difference |= expected.charCodeAt(index) ^ received.charCodeAt(index);
+  }
+
+  return difference === 0;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -150,6 +167,8 @@ export class RoomDurableObject {
   private creatorPeerId: string | null = null;
   // 已送出加入請求、等待建立者按「允許」的那一位。同一時間只接受一位。
   private pending: PendingJoin | null = null;
+  // QR Code 邀請碼：帶著它加入就不用建立者確認。只能用一次，用掉就清空，等建立者送 room:invite 換新的。
+  private inviteToken: string | null = null;
   // 被拒絕或逾時沒人處理的加入請求次數；達到 MAX_JOIN_REJECTIONS 就關閉房間。
   private rejectedCount = 0;
   // 每條連線在目前時間窗內送了幾則訊息（連線關閉後自動被回收）。
@@ -275,10 +294,13 @@ export class RoomDurableObject {
 
     switch (message.type) {
       case "room:create":
-        this.handleCreate(socket, message.peerId);
+        this.handleCreate(socket, message.peerId, message.inviteToken);
         return;
       case "room:join":
-        this.handleJoin(socket, message.peerId);
+        this.handleJoin(socket, message.peerId, message.inviteToken);
+        return;
+      case "room:invite":
+        this.handleInvite(socket, message.inviteToken);
         return;
       case "join:decision":
         this.handleDecision(socket, message);
@@ -293,7 +315,7 @@ export class RoomDurableObject {
     }
   }
 
-  private handleCreate(socket: WebSocket, peerId: unknown): void {
+  private handleCreate(socket: WebSocket, peerId: unknown, inviteToken: unknown): void {
     if (!isValidPeerId(peerId)) {
       this.rejectSocket(socket, "invalid-message", "Invalid peerId");
       return;
@@ -313,12 +335,14 @@ export class RoomDurableObject {
     this.sessions.set(peerId, { socket, peerId });
     this.creatorPeerId = peerId;
     this.rejectedCount = 0;
+    // 格式不對的邀請碼直接忽略：房間照樣建立，只是沒有免確認的 QR Code。
+    this.inviteToken = isValidInviteToken(inviteToken) ? inviteToken : null;
     this.touch();
 
     sendTo(socket, { type: "room:created", roomCode: this.roomCode, peerId });
   }
 
-  private handleJoin(socket: WebSocket, peerId: unknown): void {
+  private handleJoin(socket: WebSocket, peerId: unknown, inviteToken: unknown): void {
     if (!isValidPeerId(peerId)) {
       this.rejectSocket(socket, "invalid-message", "Invalid peerId");
       return;
@@ -342,13 +366,33 @@ export class RoomDurableObject {
       return;
     }
 
-    if (this.pending) {
-      this.rejectSocket(socket, "room-busy", "Another device is waiting for approval");
+    if (this.sessions.has(peerId)) {
+      this.rejectSocket(socket, "invalid-message", "peerId already in use");
       return;
     }
 
-    if (this.sessions.has(peerId)) {
-      this.rejectSocket(socket, "invalid-message", "peerId already in use");
+    // 帶著正確的 QR Code 邀請碼：直接加入，不用等建立者確認。
+    // 邀請碼只有看得到建立者螢幕上 QR Code 的人才會知道，所以等同建立者已經同意。
+    // 不正確或已經用過的邀請碼不回報錯誤，直接走下面的一般流程（等待確認），不透露任何資訊。
+    if (this.inviteToken && isValidInviteToken(inviteToken) && inviteTokensMatch(this.inviteToken, inviteToken)) {
+      this.inviteToken = null;
+
+      // 如果剛好有別人在等確認（可能是亂猜房號的人），讓掃碼的人優先，取消那個請求。
+      // 這不算一次拒絕，不計入 MAX_JOIN_REJECTIONS。
+      if (this.pending) {
+        const previous = this.pending;
+        clearTimeout(previous.timer);
+        this.pending = null;
+        this.rejectSocket(previous.socket, "room-busy", "Another device joined with the room's QR code");
+        this.notifyCreatorCancelled(previous.peerId);
+      }
+
+      this.admit({ peerId, socket }, true);
+      return;
+    }
+
+    if (this.pending) {
+      this.rejectSocket(socket, "room-busy", "Another device is waiting for approval");
       return;
     }
 
@@ -422,7 +466,24 @@ export class RoomDurableObject {
     this.closeRoom();
   }
 
-  private admit(pending: PendingJoin): void {
+  // 換一組新的 QR Code 邀請碼。只有建立者可以換（寄件者一律以連線判斷，不信任訊息內容）。
+  private handleInvite(socket: WebSocket, inviteToken: unknown): void {
+    const senderPeerId = this.getPeerIdBySocket(socket);
+
+    if (!senderPeerId || senderPeerId !== this.creatorPeerId) {
+      this.sendError(socket, "forbidden", "Only the room creator can set the invite");
+      return;
+    }
+
+    if (!isValidInviteToken(inviteToken)) {
+      this.sendError(socket, "invalid-message", "Invalid invite token");
+      return;
+    }
+
+    this.inviteToken = inviteToken;
+  }
+
+  private admit(pending: Pick<PendingJoin, "peerId" | "socket">, viaInvite = false): void {
     this.sessions.set(pending.peerId, { socket: pending.socket, peerId: pending.peerId });
     this.touch();
 
@@ -433,7 +494,12 @@ export class RoomDurableObject {
         continue;
       }
 
-      sendTo(session.socket, { type: "peer:joined", roomCode: this.roomCode, peerId: pending.peerId });
+      sendTo(session.socket, {
+        type: "peer:joined",
+        roomCode: this.roomCode,
+        peerId: pending.peerId,
+        ...(viaInvite ? { viaInvite: true } : {})
+      });
       sendTo(pending.socket, { type: "peer:joined", roomCode: this.roomCode, peerId: session.peerId });
     }
   }
@@ -537,6 +603,7 @@ export class RoomDurableObject {
     this.creatorPeerId = null;
     this.pending = null;
     this.rejectedCount = 0;
+    this.inviteToken = null;
 
     for (const socket of sockets) {
       if (code) {

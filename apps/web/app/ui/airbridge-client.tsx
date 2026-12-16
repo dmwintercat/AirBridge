@@ -3,9 +3,11 @@
 import {
   MAX_FILE_SIZE_BYTES,
   ROOM_CODE_LENGTH,
+  createInviteToken,
   createPeerId,
   createRoomCode,
   formatBytes,
+  isValidInviteToken,
   isValidRoomCode,
   normalizeRoomCode,
   shortPeerId,
@@ -78,6 +80,21 @@ function stageTone(stage: ConnectionStage): "pending" | "ready" | "warning" | "f
   }
 }
 
+// 從網址讀出 QR Code 的房號與邀請碼（例如 ?room=123456#invite=...）。
+// # 後面的內容瀏覽器不會送給網站伺服器，所以邀請碼不會出現在 Vercel 的請求紀錄裡。
+// 讀完就把 # 後面的部分從網址列拿掉：避免使用者複製網址列時把邀請碼一起傳出去，
+// 重新整理也不會再用一次（邀請碼只能用一次）。
+function takeInviteFromUrl(): { roomCode: string; inviteToken: string } | null {
+  const inviteToken = new URLSearchParams(window.location.hash.slice(1)).get("invite");
+  const roomCode = normalizeRoomCode(new URLSearchParams(window.location.search).get("room") ?? "");
+
+  if (window.location.hash) {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+
+  return inviteToken && isValidInviteToken(inviteToken) && isValidRoomCode(roomCode) ? { roomCode, inviteToken } : null;
+}
+
 function msg(key: MessageKey, params?: MessageParams): Message {
   return { key, params };
 }
@@ -102,6 +119,9 @@ export function AirBridgeClient() {
   const [roomRole, setRoomRole] = useState<RoomRole>(null);
   // 建立者端：正在等待自己按「允許 / 拒絕」的那台裝置。
   const [joinRequestPeerId, setJoinRequestPeerId] = useState<string | null>(null);
+  // 建立者端：目前 QR Code 裡的一次性邀請碼。掃碼的人帶著它加入就不用按「允許」。
+  // 只放進 QR Code，不放進可以複製的分享連結（連結可能被轉傳，所以還是要確認）。
+  const [inviteToken, setInviteToken] = useState("");
   // 剛按下「複製」的文字訊息，用來短暫顯示「已複製」。
   const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
 
@@ -116,6 +136,8 @@ export function AirBridgeClient() {
   // 建立者端：對方已經離開 signaling（收到 peer:left），但 P2P 連線還在。
   // 手機斷網時 WebSocket 會先斷，P2P 可能在寬限期內恢復，所以先不拆連線；等 P2P 也失敗了才當作對方真的離開。
   const remotePeerLeftRef = useRef(false);
+  // 加入者端：從 QR Code 網址讀到的房號與邀請碼。signaling 準備好後自動加入，加入成功或離開房間就清掉。
+  const scannedInviteRef = useRef<{ roomCode: string; inviteToken: string } | null>(null);
 
   // 當房號存在時，組出一個可分享的網址給另一台裝置加入。
   const shareLink = useMemo(() => {
@@ -161,6 +183,9 @@ export function AirBridgeClient() {
     if (roomFromUrl) {
       setJoinCode(normalizeRoomCode(roomFromUrl));
     }
+
+    // 從 QR Code 打開的頁面：先記下邀請碼，等 signaling 準備好再自動加入（見下方的 useEffect）。
+    scannedInviteRef.current = takeInviteFromUrl();
   }, []);
 
   // 下面這幾個函式只用到 ref 和 setState，所以即使被下方 useEffect 的回呼
@@ -184,21 +209,43 @@ export function AirBridgeClient() {
     }
 
     const code = createRoomCode();
+    const token = createInviteToken();
 
     setRole("creator");
     syncRoomCode(code);
+    setInviteToken(token);
     peerRef.current?.resetPeerState();
     setJoinRequestPeerId(null);
     setConnectionStage("signaling-connecting");
     setNotice(msg("notice.creating"));
     setError(null);
-    signaling.joinRoom(code, "room:create");
+    signaling.joinRoom(code, "room:create", token);
+  };
+
+  // 加入房間：手動輸入房號（沒有邀請碼，要等建立者確認），或掃 QR Code（有邀請碼，直接加入）。
+  const startJoinRoom = (code: string, token?: string) => {
+    const signaling = signalingRef.current;
+
+    if (!signaling) {
+      return;
+    }
+
+    setRole("joiner");
+    syncRoomCode(code);
+    peerRef.current?.resetPeerState();
+    setJoinRequestPeerId(null);
+    setConnectionStage("signaling-connecting");
+    setNotice(msg(token ? "notice.joiningViaQr" : "notice.joining"));
+    setError(null);
+    signaling.joinRoom(code, "room:join", token);
   };
 
   // 回到「尚未加入房間」的狀態。keepExistingError 用在 signaling 斷線時，
   // 避免把比較具體的錯誤訊息（例如連不上 Worker）蓋掉。
   const leaveRoom = (reason: Message | null, keepExistingError = false) => {
     remotePeerLeftRef.current = false;
+    scannedInviteRef.current = null;
+    setInviteToken("");
     signalingRef.current?.dispose();
     peerRef.current?.resetPeerState();
     syncRoomCode("");
@@ -311,6 +358,7 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "room:joined") {
+          scannedInviteRef.current = null;
           setRole("joiner");
           setNotice(msg("notice.joined"));
           setConnectionStage("peer-waiting");
@@ -318,7 +366,18 @@ export function AirBridgeClient() {
         }
 
         if (message.type === "peer:joined") {
-          setNotice(msg("notice.peerJoined", { device: shortPeerId(message.peerId) }));
+          setNotice(
+            msg(message.viaInvite ? "notice.peerJoinedViaQr" : "notice.peerJoined", {
+              device: shortPeerId(message.peerId)
+            })
+          );
+
+          // 邀請碼已經被用掉了：換一組新的，對方離開後 QR Code 還能再掃一次直接加入。
+          if (message.viaInvite && roomRoleRef.current === "creator") {
+            const nextToken = createInviteToken();
+            setInviteToken(nextToken);
+            signaling.send({ type: "room:invite", roomCode: roomCodeRef.current, inviteToken: nextToken });
+          }
 
           // 為了避免雙方同時送 offer，只有建立房間的一方主動發起配對。
           if (roomRoleRef.current === "creator") {
@@ -430,6 +489,18 @@ export function AirBridgeClient() {
     };
     window.addEventListener("pagehide", handlePageHide);
 
+    // 已經開著這個頁面時再掃一次 QR Code，瀏覽器可能只改 # 後面的部分而不重新載入頁面。
+    // 這時頁面不會重新初始化，所以另外監聽 hashchange；已經在房間裡就不理會。
+    const handleHashChange = () => {
+      const invite = takeInviteFromUrl();
+
+      if (invite && !roomCodeRef.current) {
+        setJoinCode(invite.roomCode);
+        startJoinRoom(invite.roomCode, invite.inviteToken);
+      }
+    };
+    window.addEventListener("hashchange", handleHashChange);
+
     // 確定對方已經離開：舊的 RTCPeerConnection 與 DataChannel 都不能再用了，整條連線丟掉。
     // 下一台裝置加入時會從一條全新的連線開始配對。
     function handleRemotePeerGone() {
@@ -443,8 +514,16 @@ export function AirBridgeClient() {
     signalingRef.current = signaling;
     peerRef.current = peer;
 
+    // 從 QR Code 打開的頁面：signaling 一準備好就自動加入，不用再按「加入」。
+    const scannedInvite = scannedInviteRef.current;
+
+    if (scannedInvite) {
+      startJoinRoom(scannedInvite.roomCode, scannedInvite.inviteToken);
+    }
+
     return () => {
       window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("hashchange", handleHashChange);
       peer.dispose();
       signaling.dispose();
     };
@@ -482,25 +561,13 @@ export function AirBridgeClient() {
     // 使用者按下「加入」後的處理流程。用 form 送出，手機鍵盤按「前往」也能加入。
     event.preventDefault();
     const normalizedCode = normalizeRoomCode(joinCode);
-    const signaling = signalingRef.current;
-
-    if (!signaling) {
-      return;
-    }
 
     if (!isValidRoomCode(normalizedCode)) {
       setError(msg("error.invalidCode"));
       return;
     }
 
-    setRole("joiner");
-    syncRoomCode(normalizedCode);
-    peerRef.current?.resetPeerState();
-    setJoinRequestPeerId(null);
-    setConnectionStage("signaling-connecting");
-    setNotice(msg("notice.joining"));
-    setError(null);
-    signaling.joinRoom(normalizedCode, "room:join");
+    startJoinRoom(normalizedCode);
   };
 
   const handleJoinDecision = (approved: boolean) => {
@@ -740,7 +807,12 @@ export function AirBridgeClient() {
               <div className="card share">
                 <span className="label">{t("room.code")}</span>
                 <strong className="room-code">{formatRoomCodeDisplay(roomCode)}</strong>
-                {shareLink ? <RoomQrCode value={shareLink} label={t("room.qrLabel")} /> : null}
+                {shareLink ? (
+                  <RoomQrCode
+                    value={inviteToken ? `${shareLink}#invite=${inviteToken}` : shareLink}
+                    label={t("room.qrLabel")}
+                  />
+                ) : null}
                 <p className="hint center">{t("room.share")}</p>
                 <div className="link-row">
                   <input

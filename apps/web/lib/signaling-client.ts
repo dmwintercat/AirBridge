@@ -38,7 +38,9 @@ export class SignalingClient {
   }
 
   // 只有真的要建立或加入房間時才連線；沒有房間短碼就沒有需要連的 Durable Object。
-  joinRoom(roomCode: string, mode: JoinMode): void {
+  // inviteToken：建立者傳自己產生的 QR Code 邀請碼；加入者只有掃 QR Code 進來時才有。
+  // 邀請碼放在 WebSocket 訊息裡送出，不放在網址上，避免出現在伺服器的請求紀錄。
+  joinRoom(roomCode: string, mode: JoinMode, inviteToken?: string): void {
     this.disposeSocket();
 
     // 根據 signalingUrl 建立一個可操作的 URL 物件，並把房號帶進網址參數，
@@ -64,7 +66,8 @@ export class SignalingClient {
       this.send({
         type: mode,
         roomCode,
-        peerId: this.options.peerId
+        peerId: this.options.peerId,
+        ...(inviteToken ? { inviteToken } : {})
       });
     });
 

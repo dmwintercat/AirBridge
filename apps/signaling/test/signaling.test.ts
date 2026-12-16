@@ -295,3 +295,111 @@ describe("Signaling 防護（ROADMAP P1-1）", () => {
     joiner.close();
   });
 });
+
+describe("QR Code 邀請碼（掃碼免確認）", () => {
+  const token = (fill: string) => fill.repeat(32);
+
+  async function createRoomWithInvite(inviteToken: string) {
+    const roomCode = randomRoomCode();
+    const creator = await connect(roomCode);
+    creator.send({ type: "room:create", peerId: "creator", inviteToken });
+    await creator.waitFor("room:created");
+    return { roomCode, creator };
+  }
+
+  it("帶正確邀請碼直接加入，建立者不會收到 join:request", async () => {
+    const { roomCode, creator } = await createRoomWithInvite(token("a"));
+    const joiner = await connect(roomCode);
+    joiner.send({ type: "room:join", peerId: "scanner", inviteToken: token("a") });
+
+    await joiner.waitFor("room:joined");
+    const joined = await creator.waitFor("peer:joined");
+    expect(joined.viaInvite).toBe(true);
+    expect(creator.inbox.some((message) => message.type === "join:request")).toBe(false);
+    expect(joiner.inbox.some((message) => message.type === "join:pending")).toBe(false);
+
+    // 直接加入後可以正常轉送 signal。
+    joiner.send({ type: "signal:answer", fromPeerId: "scanner", toPeerId: "creator", payload: { type: "answer", sdp: "v=0" } });
+    await creator.waitFor("signal:answer");
+    creator.close();
+    joiner.close();
+  });
+
+  it("邀請碼只能用一次：第二次用同一組就要等確認", async () => {
+    const { roomCode, creator } = await createRoomWithInvite(token("b"));
+    const first = await connect(roomCode);
+    first.send({ type: "room:join", peerId: "first", inviteToken: token("b") });
+    await first.waitFor("room:joined");
+    first.close();
+    await creator.waitFor("peer:left");
+
+    creator.inbox.length = 0;
+    const second = await connect(roomCode);
+    second.send({ type: "room:join", peerId: "second", inviteToken: token("b") });
+    await second.waitFor("join:pending");
+    await creator.waitFor("join:request");
+    creator.close();
+  });
+
+  it("錯誤的邀請碼不會報錯，照一般流程等待確認", async () => {
+    const { roomCode, creator } = await createRoomWithInvite(token("c"));
+    const joiner = await connect(roomCode);
+    joiner.send({ type: "room:join", peerId: "guess", inviteToken: token("d") });
+    await joiner.waitFor("join:pending");
+    await creator.waitFor("join:request");
+    creator.close();
+  });
+
+  it("沒有邀請碼的房間，帶任何邀請碼都要等確認", async () => {
+    const { roomCode, creator } = await createRoom();
+    const joiner = await connect(roomCode);
+    joiner.send({ type: "room:join", peerId: "guess", inviteToken: token("e") });
+    await joiner.waitFor("join:pending");
+    creator.close();
+  });
+
+  it("掃碼加入會取消正在等確認的請求（不計入拒絕次數）", async () => {
+    const { roomCode, creator } = await createRoomWithInvite(token("f"));
+    const squatter = await requestJoin(roomCode, "squatter", creator);
+    const scanner = await connect(roomCode);
+    scanner.send({ type: "room:join", peerId: "scanner", inviteToken: token("f") });
+
+    await scanner.waitFor("room:joined");
+    await squatter.waitFor("room-busy");
+    await creator.waitFor("join:cancelled");
+    expect(creator.inbox.some((message) => message.code === "room-locked")).toBe(false);
+    creator.close();
+    scanner.close();
+  });
+
+  it("只有建立者可以換新的邀請碼，換了之後新的可以用、舊的不行", async () => {
+    const { roomCode, creator } = await createRoomWithInvite(token("1"));
+    const first = await connect(roomCode);
+    first.send({ type: "room:join", peerId: "first", inviteToken: token("1") });
+    await first.waitFor("room:joined");
+
+    // 加入者不能設定邀請碼。
+    first.send({ type: "room:invite", inviteToken: token("9") });
+    await first.waitFor("forbidden");
+
+    creator.send({ type: "room:invite", inviteToken: token("2") });
+    first.close();
+    await creator.waitFor("peer:left");
+
+    const second = await connect(roomCode);
+    second.send({ type: "room:join", peerId: "second", inviteToken: token("2") });
+    await second.waitFor("room:joined");
+    creator.close();
+  });
+
+  it("格式不對的邀請碼被忽略", async () => {
+    const { roomCode, creator } = await createRoomWithInvite("not-a-token");
+    const joiner = await connect(roomCode);
+    joiner.send({ type: "room:join", peerId: "guess", inviteToken: "not-a-token" });
+    await joiner.waitFor("join:pending");
+
+    creator.send({ type: "room:invite", inviteToken: "short" });
+    await creator.waitFor("invalid-message");
+    creator.close();
+  });
+});

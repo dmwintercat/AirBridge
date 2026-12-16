@@ -1,7 +1,10 @@
 // packages/shared 純函式的單元測試。
 import { describe, expect, it } from "vitest";
 import {
+  INVITE_TOKEN_LENGTH,
   ROOM_CODE_LENGTH,
+  createInviteToken,
+  isValidInviteToken,
   clampProgress,
   createRoomCode,
   formatBytes,
@@ -71,5 +74,25 @@ describe("顯示用工具", () => {
     expect(clampProgress(-5)).toBe(0);
     expect(clampProgress(49.6)).toBe(50);
     expect(clampProgress(150)).toBe(100);
+  });
+});
+
+describe("QR Code 邀請碼", () => {
+  it("產生的邀請碼格式正確且每次不同", () => {
+    const tokens = new Set(Array.from({ length: 100 }, () => createInviteToken()));
+
+    expect(tokens.size).toBe(100);
+    for (const value of tokens) {
+      expect(value).toHaveLength(INVITE_TOKEN_LENGTH);
+      expect(isValidInviteToken(value)).toBe(true);
+    }
+  });
+
+  it("拒絕格式不對的邀請碼", () => {
+    expect(isValidInviteToken("A".repeat(32))).toBe(false);
+    expect(isValidInviteToken("a".repeat(31))).toBe(false);
+    expect(isValidInviteToken("a".repeat(33))).toBe(false);
+    expect(isValidInviteToken(123)).toBe(false);
+    expect(isValidInviteToken(undefined)).toBe(false);
   });
 });
